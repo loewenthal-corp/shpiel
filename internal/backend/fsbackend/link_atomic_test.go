@@ -3,6 +3,7 @@ package fsbackend
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -79,9 +80,9 @@ func TestConcurrentLinkSnapshotFileKeepsBlobIntact(t *testing.T) {
 
 // The copy fallback must never follow a snapshot symlink back to its source.
 func TestCopyFileDoesNotFollowSymlink(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "blob")
-	dst := filepath.Join(root, "snapshot")
+	rootDir := t.TempDir()
+	src := filepath.Join(rootDir, "blob")
+	dst := filepath.Join(rootDir, "snapshot")
 	content := bytes.Repeat([]byte("y"), 131072)
 	if err := os.WriteFile(src, content, 0o600); err != nil {
 		t.Fatal(err)
@@ -90,8 +91,13 @@ func TestCopyFileDoesNotFollowSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := copyFile(src, dst); err == nil {
-		t.Fatal("copyFile followed an existing symlink destination")
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := copyFile(root, "blob", "snapshot"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("copyFile destination error = %v, want os.ErrExist", err)
 	}
 	got, err := os.ReadFile(src)
 	if err != nil {
@@ -99,6 +105,13 @@ func TestCopyFileDoesNotFollowSymlink(t *testing.T) {
 	}
 	if !bytes.Equal(got, content) {
 		t.Fatalf("source = %d bytes, want %d", len(got), len(content))
+	}
+}
+
+func TestRelativePathRejectsEscape(t *testing.T) {
+	b := newTestBackend(t)
+	if _, err := b.relativePath(filepath.Join(b.Root(), "..", "escape")); err == nil {
+		t.Fatal("relativePath accepted a path outside the backend root")
 	}
 }
 
