@@ -64,8 +64,7 @@ tasks:
     desc: "Run the yamlfmt formatter on all yaml files (charts/ is Helm's)"
     dir: "{{.TASKFILE_DIR}}"
     cmds:
-      # charts/ is excluded: templates are not valid YAML, and
-      # release-please rewrites Chart.yaml in its own style every release.
+      # charts/ is excluded: templates are not valid YAML.
       # website/pnpm-lock.yaml is excluded: it is pnpm-generated and must stay
       # in pnpm's own format. yamlfmt prepends a `---` document-start marker
       # (include_document_start), which pnpm v11 rejects as a broken/empty
@@ -90,6 +89,11 @@ tasks:
     desc: "Lint and schema-validate the Helm chart"
     dir: "{{.TASKFILE_DIR}}"
     cmds:
+      # appVersion is the default image tag, so it must name this release.
+      - |
+        awk '/^version:/ {v = $2} /^appVersion:/ {a = $2}
+          END {if (v == "" || v != a) {print "Chart.yaml: appVersion " a " != version " v; exit 1}}' \
+          charts/shpiel/Chart.yaml
       - helm lint charts/shpiel --quiet
       - helm template shpiel charts/shpiel | kubeconform -strict -ignore-missing-schemas
       - helm template shpiel charts/shpiel --set persistence.data.enabled=true --set serviceMonitor.enabled=true --set hpa.enabled=true --set pdb.enabled=true | kubeconform -strict -ignore-missing-schemas

@@ -133,9 +133,10 @@ PR.
    - **Binaries**: GoReleaser attaches linux/darwin × amd64/arm64
      archives + checksums to the release
 
-Gotcha worth knowing: `charts/` is excluded from yamlfmt because
-release-please rewrites `Chart.yaml` in its own style — don't hand-format
-that tree.
+Gotcha worth knowing: in `charts/shpiel/Chart.yaml` both `version` and
+`appVersion` carry the marker. `appVersion` is the chart's default image
+tag, so `task lint:chart` fails if the two differ. release-please only
+honours the markers there because the file is listed as `type: generic`.
 
 ## Conventions
 
