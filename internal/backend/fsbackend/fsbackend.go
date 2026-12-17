@@ -234,8 +234,8 @@ func (b *Backend) OpenBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.
 // the repo) are linked.
 func (b *Backend) PutBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest, r io.Reader, size int64) error {
 	target := b.blobPath(kind, repo, digest)
-	if _, err := os.Stat(target); err == nil {
-		return nil // Content-addressed: already have it.
+	if fi, err := os.Stat(target); err == nil && (size < 0 || fi.Size() == size) {
+		return nil // Content-addressed with the expected size: already have it.
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return fmt.Errorf("fsbackend: creating blobs dir: %w", err)
@@ -292,18 +292,34 @@ func (b *Backend) linkSnapshotFile(kind hfapi.RepoKind, repo hfapi.RepoID, commi
 	if err != nil {
 		return fmt.Errorf("fsbackend: computing symlink target: %w", err)
 	}
-	// Replace whatever is there; snapshots are immutable so this only
-	// repairs partial state.
-	if err := os.Remove(linkPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("fsbackend: replacing snapshot link: %w", err)
+	// Build the replacement under a unique name in the same directory, then
+	// rename it over the snapshot. A concurrent reader sees either the old or
+	// new entry, and a concurrent linker cannot follow the other's symlink and
+	// truncate the source blob through the copy fallback.
+	tmp, err := os.CreateTemp(filepath.Dir(linkPath), ".link-*")
+	if err != nil {
+		return fmt.Errorf("fsbackend: creating temporary snapshot link: %w", err)
 	}
-	if err := os.Symlink(relTarget, linkPath); err == nil {
-		return nil
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }() // no-op after successful rename
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("fsbackend: closing temporary snapshot link: %w", err)
 	}
-	if err := os.Link(blobPath, linkPath); err == nil {
-		return nil
+	if err := os.Remove(tmpName); err != nil {
+		return fmt.Errorf("fsbackend: preparing temporary snapshot link: %w", err)
 	}
-	return copyFile(blobPath, linkPath)
+
+	if err := os.Symlink(relTarget, tmpName); err != nil {
+		if err := os.Link(blobPath, tmpName); err != nil {
+			if err := copyFile(blobPath, tmpName); err != nil {
+				return fmt.Errorf("fsbackend: copying snapshot file: %w", err)
+			}
+		}
+	}
+	if err := os.Rename(tmpName, linkPath); err != nil {
+		return fmt.Errorf("fsbackend: committing snapshot link: %w", err)
+	}
+	return nil
 }
 
 // linkBlobIntoSnapshots scans the repo's manifests for entries referencing
@@ -343,7 +359,8 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.Create(dst)
+	// O_EXCL refuses an existing destination, including a symlink to src.
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
