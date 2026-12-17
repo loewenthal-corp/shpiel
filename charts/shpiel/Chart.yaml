@@ -4,8 +4,8 @@ description: >-
   HF-to-OCI model relay: the Hugging Face Hub API (read, write, Xet) on the
   front, models stored as OCI artifacts (or on a filesystem) on the back.
 type: application
-version: 0.3.2 # x-release-please-version
-appVersion: 0.3.2 # x-release-please-version
+version: 0.3.3 # x-release-please-version
+appVersion: 0.3.3 # x-release-please-version
 home: https://github.com/loewenthal-corp/shpiel
 sources:
   - https://github.com/loewenthal-corp/shpiel
