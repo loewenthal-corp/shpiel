@@ -9,7 +9,10 @@
       "include-component-in-tag": false,
       "extra-files": [
         "internal/buildinfo/buildinfo.go",
-        "charts/shpiel/Chart.yaml"
+        {
+          "type": "generic",
+          "path": "charts/shpiel/Chart.yaml"
+        }
       ]
     }
   }
