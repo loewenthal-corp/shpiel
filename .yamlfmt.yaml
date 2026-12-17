@@ -5,8 +5,12 @@ continue_on_error: true
 # format. The `include_document_start` marker below makes pnpm v11 reject the
 # lockfile (ERR_PNPM_BROKEN_LOCKFILE), so yamlfmt must never touch it — no
 # matter how it is invoked (editor-on-save, `yamlfmt .`, pre-commit, etc.).
+#
+# website/pnpm-workspace.yaml loses the marker whenever Renovate updates an
+# override in it, which would leave CI with an uncommitted diff.
 exclude:
   - website/pnpm-lock.yaml
+  - website/pnpm-workspace.yaml
 
 regex_exclude:
   - '# yamlfmt: ignore'
