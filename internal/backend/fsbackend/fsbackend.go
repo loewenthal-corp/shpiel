@@ -514,5 +514,5 @@ func safeJoin(base, rel string) (string, error) {
 	if !validRelPath(rel) {
 		return "", fmt.Errorf("unsafe path %q", rel)
 	}
-	return filepath.Join(base, filepath.FromSlash(rel)), nil
+	return filepath.Join(base, filepath.Clean("/"+filepath.FromSlash(rel))), nil
 }
