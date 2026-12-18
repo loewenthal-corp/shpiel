@@ -4,6 +4,18 @@ name: codeql
 "on":
   push:
     branches: ["main"]
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "go.work"
+      - "go.work.sum"
+      - ".github/workflows/codeql.yml"
+      - "bin/go"
+      - "bin/gofmt"
+      - "bin/.go-*.pkg"
+      - "bin/activate-hermit"
+      - "bin/hermit"
   pull_request:
     branches: ["main"]
   schedule:

@@ -7,6 +7,13 @@ name: containers
       - main
     tags:
       - "v*"
+    # Branch pushes filter on image inputs. Tag pushes ignore paths and always publish.
+    paths:
+      - "containers/**"
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/containers.yaml"
   workflow_dispatch:
   pull_request:
     paths:
