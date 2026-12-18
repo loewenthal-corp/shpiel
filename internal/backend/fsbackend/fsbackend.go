@@ -63,22 +63,59 @@ func (b *Backend) Root() string { return b.root }
 
 // repoDirName converts a repo id to the HF cache directory name, e.g.
 // ("model", "org/name") -> "models--org--name".
-func repoDirName(kind hfapi.RepoKind, repo hfapi.RepoID) string {
-	return kind.APIPrefix() + "--" + strings.ReplaceAll(repo.String(), "/", "--")
+func repoDirName(kind hfapi.RepoKind, repo hfapi.RepoID) (string, error) {
+	if kind != hfapi.RepoKindModel && kind != hfapi.RepoKindDataset {
+		return "", fmt.Errorf("fsbackend: unsupported repo kind %q", kind)
+	}
+	parsed, err := hfapi.ParseRepoID(repo.String())
+	if err != nil {
+		return "", fmt.Errorf("fsbackend: invalid repo id: %w", err)
+	}
+	return kind.APIPrefix() + "--" + strings.ReplaceAll(parsed.String(), "/", "--"), nil
 }
 
-func (b *Backend) repoDir(kind hfapi.RepoKind, repo hfapi.RepoID) string {
-	return filepath.Join(b.root, repoDirName(kind, repo))
+func (b *Backend) repoDir(kind hfapi.RepoKind, repo hfapi.RepoID) (string, error) {
+	name, err := repoDirName(kind, repo)
+	if err != nil {
+		return "", err
+	}
+	return safeJoin(b.root, name)
 }
 
-func (b *Backend) manifestPath(kind hfapi.RepoKind, repo hfapi.RepoID, commitSHA string) string {
-	return filepath.Join(b.root, ".shpiel", repoDirName(kind, repo), "manifests", commitSHA+".json")
+func (b *Backend) metadataDir(kind hfapi.RepoKind, repo hfapi.RepoID) (string, error) {
+	name, err := repoDirName(kind, repo)
+	if err != nil {
+		return "", err
+	}
+	return safeJoin(b.root, filepath.Join(".shpiel", name))
+}
+
+func (b *Backend) manifestDir(kind hfapi.RepoKind, repo hfapi.RepoID) (string, error) {
+	dir, err := b.metadataDir(kind, repo)
+	if err != nil {
+		return "", err
+	}
+	return safeJoin(dir, "manifests")
+}
+
+func (b *Backend) manifestPath(kind hfapi.RepoKind, repo hfapi.RepoID, commitSHA string) (string, error) {
+	if !hfapi.IsCommitSHA(commitSHA) {
+		return "", fmt.Errorf("fsbackend: invalid commit SHA %q", commitSHA)
+	}
+	dir, err := b.manifestDir(kind, repo)
+	if err != nil {
+		return "", err
+	}
+	return safeJoin(dir, commitSHA+".json")
 }
 
 // CreateRepo implements backend.Backend by materializing the repo's
 // directory skeleton (refs/, blobs/, snapshots/ appear lazily).
 func (b *Backend) CreateRepo(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID) error {
-	repoDir := b.repoDir(kind, repo)
+	repoDir, err := b.repoDir(kind, repo)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(repoDir); err == nil {
 		return backend.ErrRepoExists
 	}
@@ -90,14 +127,21 @@ func (b *Backend) CreateRepo(ctx context.Context, kind hfapi.RepoKind, repo hfap
 
 // DeleteRepo implements backend.Backend, removing content and metadata.
 func (b *Backend) DeleteRepo(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID) error {
-	repoDir := b.repoDir(kind, repo)
+	repoDir, err := b.repoDir(kind, repo)
+	if err != nil {
+		return err
+	}
+	metadataDir, err := b.metadataDir(kind, repo)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(repoDir); err != nil {
 		return backend.ErrRepoNotFound
 	}
 	if err := os.RemoveAll(repoDir); err != nil {
 		return fmt.Errorf("fsbackend: deleting repo: %w", err)
 	}
-	if err := os.RemoveAll(filepath.Join(b.root, ".shpiel", repoDirName(kind, repo))); err != nil {
+	if err := os.RemoveAll(metadataDir); err != nil {
 		return fmt.Errorf("fsbackend: deleting repo metadata: %w", err)
 	}
 	return nil
@@ -105,13 +149,20 @@ func (b *Backend) DeleteRepo(ctx context.Context, kind hfapi.RepoKind, repo hfap
 
 // ResolveRef implements backend.Backend.
 func (b *Backend) ResolveRef(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, ref string) (string, error) {
-	repoDir := b.repoDir(kind, repo)
+	repoDir, err := b.repoDir(kind, repo)
+	if err != nil {
+		return "", err
+	}
 	if _, err := os.Stat(repoDir); err != nil {
 		return "", backend.ErrRepoNotFound
 	}
 	// A full commit SHA resolves to itself if we have its manifest.
 	if hfapi.IsCommitSHA(ref) {
-		if _, err := os.Stat(b.manifestPath(kind, repo, ref)); err == nil {
+		manifestPath, err := b.manifestPath(kind, repo, ref)
+		if err != nil {
+			return "", err
+		}
+		if _, err := os.Stat(manifestPath); err == nil {
 			return ref, nil
 		}
 		return "", backend.ErrRevisionNotFound
@@ -133,10 +184,18 @@ func (b *Backend) ResolveRef(ctx context.Context, kind hfapi.RepoKind, repo hfap
 
 // GetManifest implements backend.Backend.
 func (b *Backend) GetManifest(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, commitSHA string) (*backend.Manifest, error) {
-	data, err := os.ReadFile(b.manifestPath(kind, repo, commitSHA))
+	repoDir, err := b.repoDir(kind, repo)
+	if err != nil {
+		return nil, err
+	}
+	manifestPath, err := b.manifestPath(kind, repo, commitSHA)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(manifestPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			if _, statErr := os.Stat(b.repoDir(kind, repo)); statErr != nil {
+			if _, statErr := os.Stat(repoDir); statErr != nil {
 				return nil, backend.ErrRepoNotFound
 			}
 			return nil, backend.ErrRevisionNotFound
@@ -161,9 +220,22 @@ func (b *Backend) PutManifest(ctx context.Context, m *backend.Manifest, refs map
 	if kind == "" {
 		kind = hfapi.RepoKindModel
 	}
+	manifestPath, err := b.manifestPath(kind, m.Repo, m.CommitSHA)
+	if err != nil {
+		return err
+	}
+	repoDir, err := b.repoDir(kind, m.Repo)
+	if err != nil {
+		return err
+	}
 	for i := range m.Files {
 		if !validRelPath(m.Files[i].Path) {
 			return fmt.Errorf("fsbackend: manifest file path %q is not a safe relative path", m.Files[i].Path)
+		}
+		if !m.Files[i].Digest.IsZero() {
+			if _, err := backend.ParseDigest(m.Files[i].Digest.String()); err != nil {
+				return fmt.Errorf("fsbackend: manifest file %q has invalid digest: %w", m.Files[i].Path, err)
+			}
 		}
 	}
 
@@ -171,7 +243,7 @@ func (b *Backend) PutManifest(ctx context.Context, m *backend.Manifest, refs map
 	if err != nil {
 		return fmt.Errorf("fsbackend: encoding manifest: %w", err)
 	}
-	if err := writeFileAtomic(b.manifestPath(kind, m.Repo, m.CommitSHA), data, 0o644); err != nil {
+	if err := writeFileAtomic(manifestPath, data, 0o644); err != nil {
 		return err
 	}
 
@@ -182,7 +254,11 @@ func (b *Backend) PutManifest(ctx context.Context, m *backend.Manifest, refs map
 		if f.Digest.IsZero() {
 			continue
 		}
-		if _, err := os.Stat(b.blobPath(kind, m.Repo, f.Digest)); err == nil {
+		blobPath, err := b.blobPath(kind, m.Repo, f.Digest)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(blobPath); err == nil {
 			if err := b.linkSnapshotFile(kind, m.Repo, m.CommitSHA, f.Path, f.Digest); err != nil {
 				return err
 			}
@@ -193,7 +269,7 @@ func (b *Backend) PutManifest(ctx context.Context, m *backend.Manifest, refs map
 		if !hfapi.IsCommitSHA(sha) {
 			return fmt.Errorf("fsbackend: ref %q points at invalid commit %q", ref, sha)
 		}
-		refPath, err := safeJoin(filepath.Join(b.repoDir(kind, m.Repo), "refs"), ref)
+		refPath, err := safeJoin(filepath.Join(repoDir, "refs"), ref)
 		if err != nil {
 			return fmt.Errorf("fsbackend: invalid ref name %q", ref)
 		}
@@ -204,15 +280,27 @@ func (b *Backend) PutManifest(ctx context.Context, m *backend.Manifest, refs map
 	return nil
 }
 
-func (b *Backend) blobPath(kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) string {
+func (b *Backend) blobPath(kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) (string, error) {
 	// HF cache names blobs by bare etag hex (sha1 40-hex for regular files,
 	// sha256 64-hex for LFS); the lengths keep the namespaces disjoint.
-	return filepath.Join(b.repoDir(kind, repo), "blobs", digest.Hex())
+	repoDir, err := b.repoDir(kind, repo)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := backend.ParseDigest(digest.String())
+	if err != nil {
+		return "", fmt.Errorf("fsbackend: invalid blob digest: %w", err)
+	}
+	return safeJoin(filepath.Join(repoDir, "blobs"), parsed.Hex())
 }
 
 // StatBlob implements backend.Backend.
 func (b *Backend) StatBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) (backend.BlobInfo, error) {
-	fi, err := os.Stat(b.blobPath(kind, repo, digest))
+	blobPath, err := b.blobPath(kind, repo, digest)
+	if err != nil {
+		return backend.BlobInfo{}, backend.ErrBlobNotFound
+	}
+	fi, err := os.Stat(blobPath)
 	if err != nil {
 		return backend.BlobInfo{}, backend.ErrBlobNotFound
 	}
@@ -221,7 +309,11 @@ func (b *Backend) StatBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.
 
 // OpenBlob implements backend.Backend.
 func (b *Backend) OpenBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) (io.ReadSeekCloser, error) {
-	f, err := os.Open(b.blobPath(kind, repo, digest))
+	blobPath, err := b.blobPath(kind, repo, digest)
+	if err != nil {
+		return nil, backend.ErrBlobNotFound
+	}
+	f, err := os.Open(blobPath)
 	if err != nil {
 		return nil, backend.ErrBlobNotFound
 	}
@@ -233,14 +325,18 @@ func (b *Backend) OpenBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.
 // blob lands, any snapshot entries referencing it (across all manifests of
 // the repo) are linked.
 func (b *Backend) PutBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest, r io.Reader, size int64) error {
-	target := b.blobPath(kind, repo, digest)
+	target, err := b.blobPath(kind, repo, digest)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(target); err == nil {
 		return nil // Content-addressed: already have it.
 	}
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return fmt.Errorf("fsbackend: creating blobs dir: %w", err)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-"+digest.Hex()[:min(12, len(digest.Hex()))]+"-*")
+	hex := digest.Hex()
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-"+hex[:min(12, len(hex))]+"-*")
 	if err != nil {
 		return fmt.Errorf("fsbackend: creating temp blob: %w", err)
 	}
@@ -279,7 +375,14 @@ func (b *Backend) Ping(ctx context.Context) error {
 // blobs/<hex>, falling back to a hard link (then copy) on filesystems
 // without symlink support.
 func (b *Backend) linkSnapshotFile(kind hfapi.RepoKind, repo hfapi.RepoID, commitSHA, path string, digest backend.Digest) error {
-	snapDir := filepath.Join(b.repoDir(kind, repo), "snapshots", commitSHA)
+	repoDir, err := b.repoDir(kind, repo)
+	if err != nil {
+		return err
+	}
+	snapDir, err := safeJoin(filepath.Join(repoDir, "snapshots"), commitSHA)
+	if err != nil {
+		return fmt.Errorf("fsbackend: unsafe snapshot commit %q", commitSHA)
+	}
 	linkPath, err := safeJoin(snapDir, path)
 	if err != nil {
 		return fmt.Errorf("fsbackend: unsafe snapshot path %q", path)
@@ -287,7 +390,10 @@ func (b *Backend) linkSnapshotFile(kind hfapi.RepoKind, repo hfapi.RepoID, commi
 	if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
 		return fmt.Errorf("fsbackend: creating snapshot dir: %w", err)
 	}
-	blobPath := b.blobPath(kind, repo, digest)
+	blobPath, err := b.blobPath(kind, repo, digest)
+	if err != nil {
+		return err
+	}
 	relTarget, err := filepath.Rel(filepath.Dir(linkPath), blobPath)
 	if err != nil {
 		return fmt.Errorf("fsbackend: computing symlink target: %w", err)
@@ -309,7 +415,10 @@ func (b *Backend) linkSnapshotFile(kind hfapi.RepoKind, repo hfapi.RepoID, commi
 // linkBlobIntoSnapshots scans the repo's manifests for entries referencing
 // digest and links them into their snapshots.
 func (b *Backend) linkBlobIntoSnapshots(kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) error {
-	manifestDir := filepath.Join(b.root, ".shpiel", repoDirName(kind, repo), "manifests")
+	manifestDir, err := b.manifestDir(kind, repo)
+	if err != nil {
+		return err
+	}
 	entries, err := os.ReadDir(manifestDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // No manifests yet; PutManifest will link later.
