@@ -43,7 +43,7 @@ func newTestServer(t *testing.T, mutate func(*config.Config), up *upstream.Clien
 func TestWhoAmILocalMode(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, nil, nil)
-	resp, err := http.Get(srv.URL + "/api/whoami-v2")
+	resp, err := srv.Client().Get(srv.URL + "/api/whoami-v2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestWhoAmIPassthrough(t *testing.T) {
 	srv := newTestServer(t, func(c *config.Config) { c.Auth.Mode = "passthrough" }, up)
 
 	// No token: 401 without touching upstream.
-	resp, err := http.Get(srv.URL + "/api/whoami-v2")
+	resp, err := srv.Client().Get(srv.URL + "/api/whoami-v2")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestWhoAmIPassthrough(t *testing.T) {
 	// Token: proxied to upstream, which recognizes it.
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/api/whoami-v2", nil)
 	req.Header.Set("Authorization", "Bearer hf_testtoken")
-	resp, err = http.DefaultClient.Do(req)
+	resp, err = srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestWriteAuthPassthrough(t *testing.T) {
 	createBody := `{"name":"org/authed","type":"model"}`
 
 	// Anonymous write: rejected without touching upstream.
-	resp, err := http.Post(srv.URL+"/api/repos/create", "application/json", strings.NewReader(createBody))
+	resp, err := srv.Client().Post(srv.URL+"/api/repos/create", "application/json", strings.NewReader(createBody))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestWriteAuthPassthrough(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/api/repos/create", strings.NewReader(createBody))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer hf_valid")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -148,7 +148,7 @@ func TestWriteAuthPassthrough(t *testing.T) {
 func TestWriteOpenWhenAuthNone(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, nil, nil)
-	resp, err := http.Post(srv.URL+"/api/repos/create", "application/json",
+	resp, err := srv.Client().Post(srv.URL+"/api/repos/create", "application/json",
 		strings.NewReader(`{"name":"org/open","type":"model"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestHealthEndpoints(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, nil, nil)
 	for _, path := range []string{"/healthz", "/readyz"} {
-		resp, err := http.Get(srv.URL + path)
+		resp, err := srv.Client().Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,7 +177,7 @@ func TestHealthEndpoints(t *testing.T) {
 func TestRootBanner(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, nil, nil)
-	resp, err := http.Get(srv.URL + "/")
+	resp, err := srv.Client().Get(srv.URL + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestRootBanner(t *testing.T) {
 func TestUnknownPathIs404JSON(t *testing.T) {
 	t.Parallel()
 	srv := newTestServer(t, nil, nil)
-	resp, err := http.Get(srv.URL + "/api/spaces/whatever")
+	resp, err := srv.Client().Get(srv.URL + "/api/spaces/whatever")
 	if err != nil {
 		t.Fatal(err)
 	}
