@@ -6,6 +6,18 @@ name: codeql
     branches: ["main"]
   pull_request:
     branches: ["main"]
+    paths:
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - "go.work"
+      - "go.work.sum"
+      - ".github/workflows/codeql.yml"
+      - "bin/go"
+      - "bin/gofmt"
+      - "bin/.go-*.pkg"
+      - "bin/activate-hermit"
+      - "bin/hermit"
   schedule:
     - cron: '27 10 * * 6'
 
