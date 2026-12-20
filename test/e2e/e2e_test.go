@@ -227,6 +227,9 @@ func buildShpiel(t *testing.T, repoRoot string) string {
 
 func buildClientImage(t *testing.T, repoRoot string) {
 	t.Helper()
+	if os.Getenv("SHPIEL_E2E_CLIENT_PREBUILT") == "1" {
+		return
+	}
 	cmd := exec.Command("docker", "build",
 		"-t", clientImage,
 		"-f", filepath.Join(repoRoot, "containers", "hf-client.Dockerfile"),
