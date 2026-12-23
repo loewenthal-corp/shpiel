@@ -28,6 +28,14 @@ jobs:
         with:
           cache: "true"
 
+      - name: Cache golangci-lint analysis
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+        with:
+          path: ~/.cache/golangci-lint
+          key: ${{ runner.os }}-${{ runner.arch }}-golangci-lint-${{ hashFiles('bin/go', 'bin/golangci-lint', '.golangci.yml', 'go.mod', 'go.sum') }}-${{ hashFiles('**/*.go') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-golangci-lint-${{ hashFiles('bin/go', 'bin/golangci-lint', '.golangci.yml', 'go.mod', 'go.sum') }}-
+
       - name: Run quality checks
         run: task do
 
