@@ -4,7 +4,7 @@ go 1.26.4
 
 require (
 	github.com/alecthomas/kong v1.17.0
-	github.com/bmatcuk/doublestar/v4 v4.10.7
+	github.com/bmatcuk/doublestar/v4 v4.10.9
 	github.com/google/go-containerregistry v0.22.1
 	github.com/pierrec/lz4/v4 v4.2.0
 	github.com/prometheus/client_golang v1.25.0
