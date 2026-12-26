@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.4](https://github.com/loewenthal-corp/shpiel/compare/v0.3.3...v0.3.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/bmatcuk/doublestar/v4 to v4.10.9 ([#330](https://github.com/loewenthal-corp/shpiel/issues/330)) ([7678fe7](https://github.com/loewenthal-corp/shpiel/commit/7678fe74d0da3d70bddffb1cd8ced779ab9ecbed))
+* **deps:** update module github.com/pierrec/lz4/v4 to v4.2.0 ([#310](https://github.com/loewenthal-corp/shpiel/issues/310)) ([24f1474](https://github.com/loewenthal-corp/shpiel/commit/24f1474d1875e2af1482710c1445e41052b9a850))
+
 ## [0.3.3](https://github.com/loewenthal-corp/shpiel/compare/v0.3.2...v0.3.3) (2026-12-17)
 
 
