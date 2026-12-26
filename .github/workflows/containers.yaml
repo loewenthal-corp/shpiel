@@ -85,4 +85,4 @@ jobs:
             BUILD_TIME=${{ steps.commit.outputs.time }}
             VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha,scope=shpiel
-          cache-to: type=gha,mode=max,scope=shpiel
+          cache-to: type=gha,mode=${{ github.event_name == 'pull_request' && 'min' || 'max' }},scope=shpiel
