@@ -19,6 +19,7 @@ import (
 // chunked-commit path (416 BLOB_UPLOAD_INVALID); the fs backend cannot
 // see that class of failure.
 func TestXetUploadAndChunkDownload(t *testing.T) {
+	t.Parallel()
 	requireDocker(t)
 	repoRoot := repoRoot(t)
 
