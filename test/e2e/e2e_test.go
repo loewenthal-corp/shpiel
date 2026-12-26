@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,16 +33,41 @@ import (
 
 const clientImage = "shpiel-e2e-hf-client"
 
+var (
+	sharedShpielDir   string
+	buildShpielOnce   sync.Once
+	buildShpielPath   string
+	buildShpielOutput []byte
+	buildShpielErr    error
+)
+
+func TestMain(m *testing.M) {
+	var err error
+	sharedShpielDir, err = os.MkdirTemp("", "shpiel-e2e-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create shared e2e directory: %v\n", err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	if err := os.RemoveAll(sharedShpielDir); err != nil {
+		fmt.Fprintf(os.Stderr, "remove shared e2e directory: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
 func TestRealHFClientAgainstShpiel(t *testing.T) {
 	requireDocker(t)
 	repoRoot := repoRoot(t)
 
 	// --- Fixture ---
 	files := map[string][]byte{
-		"config.json":        []byte(`{"model_type":"e2e","hidden_size":32}`),
-		"tokenizer.json":     []byte(`{"version":"1.0"}`),
-		"model.safetensors":  deterministicBytes(2 << 20), // 2 MiB, LFS
-		"vae/decoder.bin":    deterministicBytes(128 << 10),
+		"config.json":       []byte(`{"model_type":"e2e","hidden_size":32}`),
+		"tokenizer.json":    []byte(`{"version":"1.0"}`),
+		"model.safetensors": deterministicBytes(2 << 20), // 2 MiB, LFS
+		"vae/decoder.bin":   deterministicBytes(128 << 10),
 	}
 	hub := fakehub.New()
 	commit := hub.AddModel("fixtures/e2e-model", files)
@@ -216,13 +242,16 @@ func repoRoot(t *testing.T) string {
 
 func buildShpiel(t *testing.T, repoRoot string) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "shpiel")
-	cmd := exec.Command("go", "build", "-o", bin, "./cmd/shpiel")
-	cmd.Dir = repoRoot
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building shpiel: %v\n%s", err, out)
+	buildShpielOnce.Do(func() {
+		buildShpielPath = filepath.Join(sharedShpielDir, "shpiel")
+		cmd := exec.Command("go", "build", "-o", buildShpielPath, "./cmd/shpiel")
+		cmd.Dir = repoRoot
+		buildShpielOutput, buildShpielErr = cmd.CombinedOutput()
+	})
+	if buildShpielErr != nil {
+		t.Fatalf("building shpiel: %v\n%s", buildShpielErr, buildShpielOutput)
 	}
-	return bin
+	return buildShpielPath
 }
 
 func buildClientImage(t *testing.T, repoRoot string) {
