@@ -226,7 +226,7 @@ func TestBuildWiresUpstream(t *testing.T) {
 	}
 	req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/api/whoami-v2", nil)
 	req.Header.Set("Authorization", "Bearer hf_testtoken")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := hubSrv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,6 +262,8 @@ func TestBuildRejectsBadConfigs(t *testing.T) {
 // shuts down cleanly on context cancellation.
 func TestRunServesUntilCanceled(t *testing.T) {
 	t.Parallel()
+	client := &http.Client{Transport: &http.Transport{}}
+	defer client.CloseIdleConnections()
 	app, err := Build(validConfig(t))
 	if err != nil {
 		t.Fatal(err)
@@ -279,7 +281,7 @@ func TestRunServesUntilCanceled(t *testing.T) {
 	if addr == "" {
 		t.Fatal("server never bound")
 	}
-	resp, err := http.Get("http://" + addr + "/healthz")
+	resp, err := client.Get("http://" + addr + "/healthz")
 	if err != nil {
 		t.Fatalf("healthz: %v", err)
 	}

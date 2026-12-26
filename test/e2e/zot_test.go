@@ -81,6 +81,8 @@ log:
 // startZot runs a Zot registry container bound to port.
 func startZot(t *testing.T, port int) {
 	t.Helper()
+	client := newIsolatedHTTPClient()
+	defer client.CloseIdleConnections()
 	name := fmt.Sprintf("shpiel-e2e-zot-%d", port)
 	cmd := exec.Command("docker", "run", "-d", "--rm",
 		"--name", name,
@@ -94,7 +96,7 @@ func startZot(t *testing.T, port int) {
 	deadline := time.Now().Add(60 * time.Second)
 	url := fmt.Sprintf("http://127.0.0.1:%d/v2/", port)
 	for time.Now().Before(deadline) {
-		resp, err := http.Get(url)
+		resp, err := client.Get(url)
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {

@@ -266,9 +266,11 @@ func freePort(t *testing.T) int {
 
 func waitReady(t *testing.T, url string) {
 	t.Helper()
+	client := newIsolatedHTTPClient()
+	defer client.CloseIdleConnections()
 	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
-		resp, err := http.Get(url)
+		resp, err := client.Get(url)
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
@@ -280,9 +282,15 @@ func waitReady(t *testing.T, url string) {
 	t.Fatalf("shpiel never became ready at %s", url)
 }
 
+func newIsolatedHTTPClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}
+}
+
 func httpGetBody(t *testing.T, url string) string {
 	t.Helper()
-	resp, err := http.Get(url)
+	client := newIsolatedHTTPClient()
+	defer client.CloseIdleConnections()
+	resp, err := client.Get(url)
 	if err != nil {
 		t.Fatalf("GET %s: %v", url, err)
 	}
