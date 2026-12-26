@@ -50,10 +50,30 @@ jobs:
         with:
           cache: "true"
 
+      # Resolve fresh client dependencies each day, then share that day's
+      # image layers across runners instead of rebuilding them for every e2e.
+      - name: Select the daily client-image cache
+        id: client-cache
+        run: echo "scope=hf-client-$(date -u +%F)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+
+      - name: Build the real Hugging Face client image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
+        with:
+          context: containers
+          file: containers/hf-client.Dockerfile
+          tags: shpiel-e2e-hf-client
+          load: "true"
+          cache-from: type=gha,scope=${{ steps.client-cache.outputs.scope }}
+          cache-to: type=gha,mode=max,scope=${{ steps.client-cache.outputs.scope }}
+
       - name: Run end-to-end tests (real huggingface_hub client)
         run: task e2e
         env:
           SHPIEL_E2E_REQUIRE: "1"
+          SHPIEL_E2E_CLIENT_PREBUILT: "1"
 
   mutation:
     runs-on: ubuntu-26.04
