@@ -7,6 +7,13 @@ name: containers
       - main
     tags:
       - "v*"
+    # Branch pushes filter on image inputs. Tag pushes ignore paths and always publish.
+    paths:
+      - "containers/**"
+      - "**.go"
+      - "go.mod"
+      - "go.sum"
+      - ".github/workflows/containers.yaml"
   workflow_dispatch:
   pull_request:
     paths:
@@ -18,6 +25,10 @@ name: containers
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IMAGE: ghcr.io/${{ github.repository }}
@@ -85,4 +96,4 @@ jobs:
             BUILD_TIME=${{ steps.commit.outputs.time }}
             VERSION=${{ steps.meta.outputs.version }}
           cache-from: type=gha,scope=shpiel
-          cache-to: type=gha,mode=max,scope=shpiel
+          cache-to: type=gha,mode=${{ github.event_name == 'pull_request' && 'min' || 'max' }},scope=shpiel

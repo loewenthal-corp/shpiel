@@ -59,14 +59,16 @@ func BasicFixture() Fixture {
 // Run asserts the HF read-API contract for fx served at baseURL.
 func Run(t *testing.T, baseURL string, fx Fixture) {
 	t.Helper()
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	t.Cleanup(transport.CloseIdleConnections)
 	c := &checker{
 		base: strings.TrimRight(baseURL, "/"),
 		fx:   fx,
 		// hf clients HEAD with redirects disabled and read metadata off
 		// the first response; the suite does the same so either direct
 		// serving or CDN-redirect serving passes.
-		noRedirect: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		follow:     &http.Client{},
+		noRedirect: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		follow:     &http.Client{Transport: transport},
 	}
 
 	t.Run("RepoInfo", c.repoInfo)

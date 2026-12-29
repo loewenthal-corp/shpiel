@@ -70,7 +70,7 @@ func (h *serverHarness) do(t *testing.T, method, path string, headers map[string
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := h.http.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestHFWriteReadFlow(t *testing.T) {
 	// Upload to the minted href (rewritten to the test server's base).
 	uploadPath := "/shpiel-lfs/models/org/flow/" + oid + fmt.Sprintf("?size=%d", len(weights))
 	req, _ := http.NewRequest(http.MethodPut, h.http.URL+uploadPath, bytes.NewReader(weights))
-	upResp, err := http.DefaultClient.Do(req)
+	upResp, err := h.http.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestHFWriteReadFlow(t *testing.T) {
 	}
 	// Corrupt uploads are rejected.
 	req, _ = http.NewRequest(http.MethodPut, h.http.URL+"/shpiel-lfs/models/org/flow/"+fakehub.SHA256Hex([]byte("other"))+"?size=5", strings.NewReader("wrong"))
-	upResp, err = http.DefaultClient.Do(req)
+	upResp, err = h.http.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestHFWriteReadFlow(t *testing.T) {
 		"/shpiel-lfs/models/" + oid:          http.StatusNotFound, // repo segment missing entirely
 	} {
 		req, _ = http.NewRequest(http.MethodPut, h.http.URL+path, strings.NewReader("x"))
-		upResp, err = http.DefaultClient.Do(req)
+		upResp, err = h.http.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -562,7 +562,7 @@ func TestCommitPayloadEdges(t *testing.T) {
 	weights := bytes.Repeat([]byte{4, 2}, 1024)
 	oid := fakehub.SHA256Hex(weights)
 	req, _ := http.NewRequest(http.MethodPut, h.http.URL+"/shpiel-lfs/models/org/edges/"+oid, bytes.NewReader(weights))
-	upResp, err := http.DefaultClient.Do(req)
+	upResp, err := h.http.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -619,7 +619,7 @@ func TestCommitPayloadEdges(t *testing.T) {
 		t.Fatal(resp.StatusCode)
 	}
 	req, _ = http.NewRequest(http.MethodPut, h.http.URL+"/shpiel-lfs/models/bare/"+oid+fmt.Sprintf("?size=%d", len(weights)), bytes.NewReader(weights))
-	upResp, err = http.DefaultClient.Do(req)
+	upResp, err = h.http.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
