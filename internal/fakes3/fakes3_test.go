@@ -222,7 +222,7 @@ func TestRejectsTamperedRequest(t *testing.T) {
 	for _, h := range []string{"Authorization", "x-amz-date", "x-amz-content-sha256"} {
 		replay.Header.Set(h, captured.Get(h))
 	}
-	resp, err := http.DefaultClient.Do(replay)
+	resp, err := capture.Client().Do(replay)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestRangeShapes(t *testing.T) {
 		if rng != "" {
 			req.Header.Set("Range", rng)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -330,7 +330,7 @@ func TestHeadHasNoBody(t *testing.T) {
 	if err := c.Put(ctx, "k", strings.NewReader("12345"), 5, sha256hex([]byte("12345"))); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Head(srv.URL + "/b/k")
+	resp, err := srv.Client().Head(srv.URL + "/b/k")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestListValidation(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	for _, q := range []string{"", "list-type=1", "list-type=2&max-keys=nope", "list-type=2&continuation-token=!!!"} {
-		resp, err := http.Get(fmt.Sprintf("%s/b/?%s", srv.URL, q))
+		resp, err := srv.Client().Get(fmt.Sprintf("%s/b/?%s", srv.URL, q))
 		if err != nil {
 			t.Fatal(err)
 		}

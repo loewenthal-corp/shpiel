@@ -25,7 +25,8 @@ type WriteClient struct {
 
 // NewWriteClient builds a client for an endpoint base URL.
 func NewWriteClient(base, token string) *WriteClient {
-	return &WriteClient{Base: strings.TrimRight(base, "/"), Token: token, HTTP: &http.Client{}}
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+	return &WriteClient{Base: strings.TrimRight(base, "/"), Token: token, HTTP: &http.Client{Transport: transport}}
 }
 
 func (c *WriteClient) do(method, url, contentType string, body []byte) (int, http.Header, []byte, error) {

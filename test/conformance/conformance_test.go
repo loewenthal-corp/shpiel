@@ -135,7 +135,7 @@ func TestConformanceWriteThenRead(t *testing.T) {
 			t.Fatal("deletion commit did not advance the branch")
 		}
 		// The deleted file 404s with the entry error code; others serve.
-		resp, err := http.Get(url + "/" + fx.Repo + "/resolve/main/tokenizer/merges.txt")
+		resp, err := client.HTTP.Get(url + "/" + fx.Repo + "/resolve/main/tokenizer/merges.txt")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -143,7 +143,7 @@ func TestConformanceWriteThenRead(t *testing.T) {
 		if resp.StatusCode != http.StatusNotFound {
 			t.Errorf("deleted file resolve = %d, want 404", resp.StatusCode)
 		}
-		resp, err = http.Get(url + "/" + fx.Repo + "/resolve/main/config.json")
+		resp, err = client.HTTP.Get(url + "/" + fx.Repo + "/resolve/main/config.json")
 		if err != nil {
 			t.Fatal(err)
 		}
