@@ -201,7 +201,7 @@ func TestAdminBackendsAllowsSlowPing(t *testing.T) {
 
 	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/admin/v1/backends", nil)
 	req.Header.Set("Authorization", "Bearer secret")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestRunLifecycle(t *testing.T) {
 	if addr == "" {
 		t.Fatal("API listener never bound")
 	}
-	resp, err := http.Get("http://" + addr + "/healthz")
+	resp, err := h.http.Client().Get("http://" + addr + "/healthz")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,7 +263,7 @@ func TestRunLifecycle(t *testing.T) {
 	if h.server.MetricsAddr() == "" {
 		t.Fatal("metrics listener never bound")
 	}
-	resp, err = http.Get("http://" + h.server.MetricsAddr() + "/metrics")
+	resp, err = h.http.Client().Get("http://" + h.server.MetricsAddr() + "/metrics")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestAuditTrail(t *testing.T) {
 	weights := []byte("weights bytes")
 	oid := fakehub.SHA256Hex(weights)
 	req, _ := http.NewRequest(http.MethodPut, h.http.URL+"/shpiel-lfs/models/org/audited/"+oid+fmt.Sprintf("?size=%d", len(weights)), strings.NewReader(string(weights)))
-	upResp, err := http.DefaultClient.Do(req)
+	upResp, err := h.http.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

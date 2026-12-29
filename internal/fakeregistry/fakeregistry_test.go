@@ -29,11 +29,11 @@ func TestRejectsDataCarryingPutAfterChunk(t *testing.T) {
 	sum := sha256.Sum256(payload)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
 
-	location := startUpload(t, srv.URL)
-	patch(t, srv.URL, location, payload[:8], "0-7")
+	location := startUpload(t, srv)
+	patch(t, srv, location, payload[:8], "0-7")
 
 	// The buggy closing PUT: tail bytes, no Content-Range.
-	resp := do(t, http.MethodPut, srv.URL+location+"?digest="+digest, payload[8:], "")
+	resp := do(t, srv.Client(), http.MethodPut, srv.URL+location+"?digest="+digest, payload[8:], "")
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
@@ -45,19 +45,19 @@ func TestRejectsDataCarryingPutAfterChunk(t *testing.T) {
 
 	// The correct closing sequence on a fresh session: PATCH everything,
 	// then a bodyless PUT.
-	location = startUpload(t, srv.URL)
-	patch(t, srv.URL, location, payload[:8], "0-7")
-	patch(t, srv.URL, location, payload[8:], "8-10")
-	resp = do(t, http.MethodPut, srv.URL+location+"?digest="+digest, nil, "")
+	location = startUpload(t, srv)
+	patch(t, srv, location, payload[:8], "0-7")
+	patch(t, srv, location, payload[8:], "8-10")
+	resp = do(t, srv.Client(), http.MethodPut, srv.URL+location+"?digest="+digest, nil, "")
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("bodyless closing PUT: status %d, want 201", resp.StatusCode)
 	}
 }
 
-func startUpload(t *testing.T, base string) string {
+func startUpload(t *testing.T, srv *httptest.Server) string {
 	t.Helper()
-	resp, err := http.Post(base+"/v2/org/model/blobs/uploads/", "application/octet-stream", nil)
+	resp, err := srv.Client().Post(srv.URL+"/v2/org/model/blobs/uploads/", "application/octet-stream", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +72,9 @@ func startUpload(t *testing.T, base string) string {
 	return location
 }
 
-func patch(t *testing.T, base, location string, chunk []byte, contentRange string) {
+func patch(t *testing.T, srv *httptest.Server, location string, chunk []byte, contentRange string) {
 	t.Helper()
-	resp := do(t, http.MethodPatch, base+location, chunk, contentRange)
+	resp := do(t, srv.Client(), http.MethodPatch, srv.URL+location, chunk, contentRange)
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted {
@@ -82,7 +82,7 @@ func patch(t *testing.T, base, location string, chunk []byte, contentRange strin
 	}
 }
 
-func do(t *testing.T, method, url string, body []byte, contentRange string) *http.Response {
+func do(t *testing.T, client *http.Client, method, url string, body []byte, contentRange string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(method, url, bytes.NewReader(body))
 	if err != nil {
@@ -93,7 +93,7 @@ func do(t *testing.T, method, url string, body []byte, contentRange string) *htt
 	if contentRange != "" {
 		req.Header.Set("Content-Range", contentRange)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,10 +107,10 @@ func TestChunkContiguity(t *testing.T) {
 	srv := httptest.NewServer(fakeregistry.New())
 	t.Cleanup(srv.Close)
 
-	location := startUpload(t, srv.URL)
-	patch(t, srv.URL, location, []byte("01234567"), "0-7")
+	location := startUpload(t, srv)
+	patch(t, srv, location, []byte("01234567"), "0-7")
 
-	resp := do(t, http.MethodPatch, srv.URL+location, []byte("89"), "10-11")
+	resp := do(t, srv.Client(), http.MethodPatch, srv.URL+location, []byte("89"), "10-11")
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusRequestedRangeNotSatisfiable {
 		t.Fatalf("gapped chunk: status %d, want 416", resp.StatusCode)
@@ -124,9 +124,9 @@ func TestDigestVerification(t *testing.T) {
 	srv := httptest.NewServer(fakeregistry.New())
 	t.Cleanup(srv.Close)
 
-	location := startUpload(t, srv.URL)
+	location := startUpload(t, srv)
 	wrong := "sha256:" + strings.Repeat("0", 64)
-	resp := do(t, http.MethodPut, fmt.Sprintf("%s%s?digest=%s", srv.URL, location, wrong), []byte("content"), "")
+	resp := do(t, srv.Client(), http.MethodPut, fmt.Sprintf("%s%s?digest=%s", srv.URL, location, wrong), []byte("content"), "")
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(body), "DIGEST_INVALID") {
