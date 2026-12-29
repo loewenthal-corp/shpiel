@@ -20,6 +20,7 @@ import (
 // image shape (OCI image config + tar layers) that Kubernetes image
 // volumes mount.
 func TestUploadLandsInZot(t *testing.T) {
+	t.Parallel()
 	requireDocker(t)
 	repoRoot := repoRoot(t)
 
@@ -70,9 +71,9 @@ log:
 				fmt.Sprintf("http://127.0.0.1:%d", zotPort),
 				"models/"+tc.repo, tc.format,
 				map[string]bool{
-					"config.json":        true,
-					"model.safetensors":  true,
-					"extra.safetensors":  true,
+					"config.json":       true,
+					"model.safetensors": true,
+					"extra.safetensors": true,
 				})
 		})
 	}

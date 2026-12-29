@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -32,16 +33,23 @@ import (
 
 const clientImage = "shpiel-e2e-hf-client"
 
+var (
+	clientImageOnce   sync.Once
+	clientImageOutput []byte
+	clientImageErr    error
+)
+
 func TestRealHFClientAgainstShpiel(t *testing.T) {
+	t.Parallel()
 	requireDocker(t)
 	repoRoot := repoRoot(t)
 
 	// --- Fixture ---
 	files := map[string][]byte{
-		"config.json":        []byte(`{"model_type":"e2e","hidden_size":32}`),
-		"tokenizer.json":     []byte(`{"version":"1.0"}`),
-		"model.safetensors":  deterministicBytes(2 << 20), // 2 MiB, LFS
-		"vae/decoder.bin":    deterministicBytes(128 << 10),
+		"config.json":       []byte(`{"model_type":"e2e","hidden_size":32}`),
+		"tokenizer.json":    []byte(`{"version":"1.0"}`),
+		"model.safetensors": deterministicBytes(2 << 20), // 2 MiB, LFS
+		"vae/decoder.bin":   deterministicBytes(128 << 10),
 	}
 	hub := fakehub.New()
 	commit := hub.AddModel("fixtures/e2e-model", files)
@@ -116,6 +124,7 @@ func TestRealHFClientAgainstShpiel(t *testing.T) {
 // unmodified huggingface_hub create_repo / upload_folder / delete_file and
 // the hf CLI push a model into Shpiel, and every byte reads back.
 func TestRealHFClientUploadToShpiel(t *testing.T) {
+	t.Parallel()
 	requireDocker(t)
 	repoRoot := repoRoot(t)
 
@@ -227,12 +236,16 @@ func buildShpiel(t *testing.T, repoRoot string) string {
 
 func buildClientImage(t *testing.T, repoRoot string) {
 	t.Helper()
-	cmd := exec.Command("docker", "build",
-		"-t", clientImage,
-		"-f", filepath.Join(repoRoot, "containers", "hf-client.Dockerfile"),
-		filepath.Join(repoRoot, "containers"))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building client image: %v\n%s", err, out)
+	// Parallel tests share one image tag, so only one Docker build may write it.
+	clientImageOnce.Do(func() {
+		cmd := exec.Command("docker", "build",
+			"-t", clientImage,
+			"-f", filepath.Join(repoRoot, "containers", "hf-client.Dockerfile"),
+			filepath.Join(repoRoot, "containers"))
+		clientImageOutput, clientImageErr = cmd.CombinedOutput()
+	})
+	if clientImageErr != nil {
+		t.Fatalf("building client image: %v\n%s", clientImageErr, clientImageOutput)
 	}
 }
 
@@ -253,15 +266,33 @@ func runClient(t *testing.T, repoRoot string, env []string, script string) strin
 	return string(out)
 }
 
+var (
+	freePortMu     sync.Mutex
+	allocatedPorts = map[int]struct{}{}
+)
+
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := l.Addr().(*net.TCPAddr).Port
+		_ = l.Close()
+
+		// Reserve each port for the package lifetime so parallel tests cannot
+		// receive the same recently released port.
+		freePortMu.Lock()
+		_, exists := allocatedPorts[port]
+		if !exists {
+			allocatedPorts[port] = struct{}{}
+		}
+		freePortMu.Unlock()
+		if !exists {
+			return port
+		}
 	}
-	port := l.Addr().(*net.TCPAddr).Port
-	_ = l.Close()
-	return port
 }
 
 func waitReady(t *testing.T, url string) {
