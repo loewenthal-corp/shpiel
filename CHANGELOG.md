@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.5](https://github.com/loewenthal-corp/shpiel/compare/v0.3.4...v0.3.5) (2026-12-29)
+
+
+### Performance Improvements
+
+* **ci:** reuse Go caches in container builds ([#321](https://github.com/loewenthal-corp/shpiel/issues/321)) ([f1d2948](https://github.com/loewenthal-corp/shpiel/commit/f1d2948a83e42b33862409fc3f7ef63c1d2a83eb))
+
 ## [0.3.4](https://github.com/loewenthal-corp/shpiel/compare/v0.3.3...v0.3.4) (2026-12-29)
 
 
