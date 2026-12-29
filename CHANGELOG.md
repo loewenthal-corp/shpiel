@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.5](https://github.com/loewenthal-corp/shpiel/compare/v0.3.4...v0.3.5) (2026-12-29)
+
+
+### Performance Improvements
+
+* **ci:** reuse Go caches in container builds ([#321](https://github.com/loewenthal-corp/shpiel/issues/321)) ([f1d2948](https://github.com/loewenthal-corp/shpiel/commit/f1d2948a83e42b33862409fc3f7ef63c1d2a83eb))
+
+## [0.3.4](https://github.com/loewenthal-corp/shpiel/compare/v0.3.3...v0.3.4) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/bmatcuk/doublestar/v4 to v4.10.9 ([#330](https://github.com/loewenthal-corp/shpiel/issues/330)) ([7678fe7](https://github.com/loewenthal-corp/shpiel/commit/7678fe74d0da3d70bddffb1cd8ced779ab9ecbed))
+* **deps:** update module github.com/pierrec/lz4/v4 to v4.2.0 ([#310](https://github.com/loewenthal-corp/shpiel/issues/310)) ([24f1474](https://github.com/loewenthal-corp/shpiel/commit/24f1474d1875e2af1482710c1445e41052b9a850))
+* **fsbackend:** prevent snapshot links from truncating blobs ([#292](https://github.com/loewenthal-corp/shpiel/issues/292)) ([6cb964e](https://github.com/loewenthal-corp/shpiel/commit/6cb964e73bf13d75998a555a48ee6fe087bf4a73))
+* **release:** write cosign Sigstore bundles ([#293](https://github.com/loewenthal-corp/shpiel/issues/293)) ([28de51d](https://github.com/loewenthal-corp/shpiel/commit/28de51dd5d540c9378d5077cd82bfcc168e775ab))
+
 ## [0.3.3](https://github.com/loewenthal-corp/shpiel/compare/v0.3.2...v0.3.3) (2026-12-17)
 
 
