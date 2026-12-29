@@ -36,13 +36,13 @@ func newAdminServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func adminGet(t *testing.T, url, token string) (int, []byte) {
+func adminGet(t *testing.T, srv *httptest.Server, path, token string) (int, []byte) {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestAdminRequiresToken(t *testing.T) {
 	t.Parallel()
 	srv := newAdminServer(t)
 	for _, token := range []string{"", "wrong"} {
-		status, _ := adminGet(t, srv.URL+"/admin/v1/backends", token)
+		status, _ := adminGet(t, srv, "/admin/v1/backends", token)
 		if status != http.StatusUnauthorized {
 			t.Errorf("token %q: status = %d, want 401", token, status)
 		}
@@ -65,7 +65,7 @@ func TestAdminRequiresToken(t *testing.T) {
 func TestAdminBackends(t *testing.T) {
 	t.Parallel()
 	srv := newAdminServer(t)
-	status, body := adminGet(t, srv.URL+"/admin/v1/backends", "sekrit")
+	status, body := adminGet(t, srv, "/admin/v1/backends", "sekrit")
 	if status != http.StatusOK {
 		t.Fatalf("status = %d; body: %s", status, body)
 	}
@@ -86,7 +86,7 @@ func TestAdminBackends(t *testing.T) {
 func TestAdminReplicationWithoutQueue(t *testing.T) {
 	t.Parallel()
 	srv := newAdminServer(t)
-	status, body := adminGet(t, srv.URL+"/admin/v1/replication", "sekrit")
+	status, body := adminGet(t, srv, "/admin/v1/replication", "sekrit")
 	if status != http.StatusOK || !strings.Contains(string(body), `"enabled":false`) {
 		t.Fatalf("status = %d, body = %s", status, body)
 	}
@@ -95,7 +95,7 @@ func TestAdminReplicationWithoutQueue(t *testing.T) {
 func TestAdminConfigRendered(t *testing.T) {
 	t.Parallel()
 	srv := newAdminServer(t)
-	status, body := adminGet(t, srv.URL+"/admin/v1/config", "sekrit")
+	status, body := adminGet(t, srv, "/admin/v1/config", "sekrit")
 	if status != http.StatusOK || !strings.Contains(string(body), "listen:") {
 		t.Fatalf("status = %d, body starts: %.80s", status, body)
 	}
