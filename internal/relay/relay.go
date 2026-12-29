@@ -129,7 +129,7 @@ func (r *Relay) ResolveManifest(ctx context.Context, kind hfapi.RepoKind, repo h
 		return nil, localErr
 	}
 
-	fetched, err := r.fetchManifest(ctx, bk, kind, repo, revision, callerToken)
+	fetched, err := r.fetchManifest(ctx, bk, kind, repo, revision, callerToken, local)
 	if err != nil {
 		if local != nil {
 			// Upstream is down or denies us: serve the stale copy rather
@@ -164,7 +164,7 @@ func (r *Relay) stale(m *backend.Manifest) bool {
 
 // fetchManifest pulls repo@revision metadata from upstream and persists it,
 // collapsing concurrent fetches for the same key.
-func (r *Relay) fetchManifest(ctx context.Context, bk backend.Backend, kind hfapi.RepoKind, repo hfapi.RepoID, revision, callerToken string) (*backend.Manifest, error) {
+func (r *Relay) fetchManifest(ctx context.Context, bk backend.Backend, kind hfapi.RepoKind, repo hfapi.RepoID, revision, callerToken string, cached *backend.Manifest) (*backend.Manifest, error) {
 	key := string(kind) + ":" + repo.String() + "@" + revision
 	v, err, _ := r.manifestSF.Do(key, func() (any, error) {
 		info, err := r.upstream.GetModelInfo(ctx, kind, repo, revision, callerToken)
@@ -177,6 +177,7 @@ func (r *Relay) fetchManifest(ctx context.Context, bk backend.Backend, kind hfap
 			r.countPullThrough("manifest", "error")
 			return nil, err
 		}
+		preserveContentDigests(cached, m)
 		refs := map[string]string{}
 		if !hfapi.IsCommitSHA(revision) {
 			refs[revision] = m.CommitSHA
@@ -198,6 +199,22 @@ func (r *Relay) fetchManifest(ctx context.Context, bk backend.Backend, kind hfap
 		return nil, fmt.Errorf("relay: unexpected singleflight value %T", v)
 	}
 	return m, nil
+}
+
+// preserveContentDigests retains content addresses already verified locally.
+// Upstream listings identify regular files by git SHA1, while the backend
+// stores their bytes by content SHA256. An unchanged commit cannot change
+// the bytes at a path, so revalidation must not discard that verified key.
+func preserveContentDigests(cached, fetched *backend.Manifest) {
+	if cached == nil || cached.CommitSHA != fetched.CommitSHA {
+		return
+	}
+	for i := range fetched.Files {
+		entry := cached.File(fetched.Files[i].Path)
+		if entry != nil && !entry.Digest.IsZero() {
+			fetched.Files[i].Digest = entry.Digest
+		}
+	}
 }
 
 // Content is a served blob plus the source it came from.
