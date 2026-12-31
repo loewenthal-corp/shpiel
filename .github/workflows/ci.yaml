@@ -76,8 +76,9 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: ${{ runner.os }}-${{ runner.arch }}-go-${{ hashFiles('go.sum') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-go-do-${{ hashFiles('go.mod', 'go.sum', 'bin/go', '**/*.go') }}
           restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-go-do-
             ${{ runner.os }}-${{ runner.arch }}-go-
 
       - name: Run quality checks
@@ -108,8 +109,9 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: ${{ runner.os }}-${{ runner.arch }}-go-${{ hashFiles('go.sum') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-go-e2e-${{ hashFiles('go.mod', 'go.sum', 'bin/go', '**/*.go') }}
           restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-go-e2e-
             ${{ runner.os }}-${{ runner.arch }}-go-
 
       - name: Run end-to-end tests (real huggingface_hub client)
