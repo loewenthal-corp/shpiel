@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   stale:
-    runs-on: ubuntu-latest
+    runs-on: coreload-lite-4vcpu-8gb
     permissions:
       contents: read
       issues: write
