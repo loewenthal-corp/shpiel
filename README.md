@@ -76,6 +76,10 @@ inference engines ◀── HF API (reads, ranges) ──┘   │        ├─
   credentials via env vars or ambient IRSA web identity (no static keys
   in the pod). The same bucket can double as the Xet xorb store
   (`xet.store_backend`), so chunk-level storage needs no local disk.
+- **Fast pulls onto fresh GPU machines.** An S3 backend can store models
+  compressed and hand out a one-line pull that runs on `curl` and `zstd`,
+  straight from the bucket, with nothing of Shpiel's installed. See
+  [docs/fast-pull.md](docs/fast-pull.md).
 - **Fan-out replication.** Routes can declare replicas (a second registry,
   another cluster); pushes replicate asynchronously through a disk-spooled
   retry queue. No database, restart-safe.

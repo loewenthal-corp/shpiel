@@ -12,8 +12,8 @@
 // published vectors on the client side.
 //
 // The API subset is what s3client speaks: object GET (with ranges), HEAD,
-// PUT, DELETE, and ListObjectsV2 with prefix + continuation-token
-// pagination. Errors use the S3 XML shape. Continuation tokens are opaque
+// PUT (single and multipart), DELETE, and ListObjectsV2 with prefix +
+// continuation-token pagination. Presigned GETs are verified too. Errors use the S3 XML shape. Continuation tokens are opaque
 // base64 (deliberately: they exercise query-string encoding of '+', '/',
 // and '=').
 package fakes3
@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Server is an http.Handler for one bucket. Zero value is not usable;
@@ -43,6 +44,8 @@ type Server struct {
 
 	mu      sync.Mutex
 	objects map[string][]byte
+	uploads map[string]map[int][]byte // open multipart uploads: id -> parts
+	nextID  int
 }
 
 // New creates an empty bucket. Empty accessKey disables signature
@@ -53,6 +56,7 @@ func New(bucket, accessKey, secretKey string) *Server {
 		accessKey: accessKey,
 		secretKey: secretKey,
 		objects:   map[string][]byte{},
+		uploads:   map[string]map[int][]byte{},
 	}
 }
 
@@ -83,6 +87,14 @@ func (s *Server) Object(key string) ([]byte, bool) {
 	return b, ok
 }
 
+// OpenUploads counts multipart uploads neither completed nor aborted (test
+// inspection).
+func (s *Server) OpenUploads() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.uploads)
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	body, err := io.ReadAll(req.Body)
 	if err != nil {
@@ -106,7 +118,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	query := req.URL.Query()
 	switch {
+	case query.Has("uploads") || query.Has("uploadId"):
+		s.multipart(w, req, key, body)
 	case key == "" && req.Method == http.MethodGet:
 		s.list(w, req)
 	case req.Method == http.MethodGet, req.Method == http.MethodHead:
@@ -143,6 +158,77 @@ func (s *Server) get(w http.ResponseWriter, req *http.Request, key string) {
 	if req.Method != http.MethodHead {
 		w.Write(content[from : to+1])
 	}
+}
+
+// multipart implements create, upload part, complete, and abort.
+func (s *Server) multipart(w http.ResponseWriter, req *http.Request, key string, body []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	query := req.URL.Query()
+	if query.Has("uploads") && req.Method == http.MethodPost {
+		s.nextID++
+		id := fmt.Sprintf("upload/%d+", s.nextID) // needs query encoding
+		s.uploads[id] = map[int][]byte{}
+		_ = xml.NewEncoder(w).Encode(struct {
+			XMLName  xml.Name `xml:"InitiateMultipartUploadResult"`
+			UploadID string   `xml:"UploadId"`
+		}{UploadID: id})
+		return
+	}
+	id := query.Get("uploadId")
+	parts, ok := s.uploads[id]
+	if !ok {
+		writeErr(w, http.StatusNotFound, "NoSuchUpload", id)
+		return
+	}
+	switch req.Method {
+	case http.MethodPut:
+		n, err := strconv.Atoi(query.Get("partNumber"))
+		if err != nil || n < 1 || n > 10_000 {
+			writeErr(w, http.StatusBadRequest, "InvalidArgument", "bad partNumber")
+			return
+		}
+		parts[n] = body
+		w.Header().Set("ETag", partETag(body))
+	case http.MethodPost:
+		var complete struct {
+			Parts []struct {
+				PartNumber int
+				ETag       string
+			} `xml:"Part"`
+		}
+		if err := xml.Unmarshal(body, &complete); err != nil || len(complete.Parts) == 0 {
+			writeErr(w, http.StatusBadRequest, "MalformedXML", "bad completion body")
+			return
+		}
+		var object []byte
+		last := 0
+		for _, p := range complete.Parts {
+			content, ok := parts[p.PartNumber]
+			if !ok || p.ETag != partETag(content) || p.PartNumber <= last {
+				writeErr(w, http.StatusBadRequest, "InvalidPart", strconv.Itoa(p.PartNumber))
+				return
+			}
+			object = append(object, content...)
+			last = p.PartNumber
+		}
+		s.objects[key] = object
+		delete(s.uploads, id)
+		_ = xml.NewEncoder(w).Encode(struct {
+			XMLName xml.Name `xml:"CompleteMultipartUploadResult"`
+			Key     string   `xml:"Key"`
+		}{Key: key})
+	case http.MethodDelete:
+		delete(s.uploads, id)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "MethodNotAllowed", req.Method)
+	}
+}
+
+func partETag(content []byte) string {
+	sum := sha256.Sum256(content)
+	return `"` + hex.EncodeToString(sum[:16]) + `"`
 }
 
 func (s *Server) put(w http.ResponseWriter, key string, body []byte) {
@@ -270,6 +356,24 @@ func writeErr(w http.ResponseWriter, status int, code, message string) {
 // code + message on any mismatch ("" means authorized).
 func (s *Server) verify(req *http.Request, body []byte) (code, msg string) {
 	auth := req.Header.Get("Authorization")
+	query := req.URL.Query()
+	presigned := auth == "" && query.Has("X-Amz-Signature")
+	amzDate := req.Header.Get("x-amz-date")
+	payloadHash := req.Header.Get("x-amz-content-sha256")
+	if presigned {
+		amzDate, payloadHash = query.Get("X-Amz-Date"), "UNSIGNED-PAYLOAD"
+		signedAt, err := time.Parse("20060102T150405Z", amzDate)
+		seconds, err2 := strconv.Atoi(query.Get("X-Amz-Expires"))
+		if err != nil || err2 != nil || seconds < 1 || seconds > 7*24*3600 {
+			return "AuthorizationQueryParametersError", "bad X-Amz-Date or X-Amz-Expires"
+		}
+		if time.Now().After(signedAt.Add(time.Duration(seconds) * time.Second)) {
+			return "AccessDenied", "Request has expired"
+		}
+		auth = query.Get("X-Amz-Algorithm") + " Credential=" + query.Get("X-Amz-Credential") +
+			",SignedHeaders=" + query.Get("X-Amz-SignedHeaders") + ",Signature=" + query.Get("X-Amz-Signature")
+		query.Del("X-Amz-Signature")
+	}
 	if auth == "" {
 		return "AccessDenied", "anonymous request to a credentialed bucket"
 	}
@@ -299,12 +403,10 @@ func (s *Server) verify(req *http.Request, body []byte) (code, msg string) {
 		return "SignatureDoesNotMatch", "credential scope must end in /s3/aws4_request"
 	}
 
-	amzDate := req.Header.Get("x-amz-date")
 	if !strings.HasPrefix(amzDate, scopeDate) {
 		return "SignatureDoesNotMatch", "x-amz-date does not match credential scope date"
 	}
 
-	payloadHash := req.Header.Get("x-amz-content-sha256")
 	if payloadHash == "" {
 		return "InvalidRequest", "missing x-amz-content-sha256"
 	}
@@ -330,7 +432,7 @@ func (s *Server) verify(req *http.Request, body []byte) (code, msg string) {
 	canonicalRequest := strings.Join([]string{
 		req.Method,
 		encodePath(req.URL.Path),
-		encodeQuery(req.URL.Query()),
+		encodeQuery(query),
 		canonHeaders.String(),
 		signedHeaders,
 		payloadHash,

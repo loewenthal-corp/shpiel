@@ -176,3 +176,27 @@ func TestCanonicalizeHeadersCollapsesWhitespace(t *testing.T) {
 		t.Errorf("canonical = %q, want %q", canonical, want)
 	}
 }
+
+// TestPresignGetAWSExample pins presigning against the worked example in
+// AWS's "Authenticating Requests: Using Query Parameters" reference page.
+func TestPresignGetAWSExample(t *testing.T) {
+	t.Parallel()
+	c, err := New(Options{Bucket: "examplebucket", Credentials: awsExampleCreds})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.host = "examplebucket.s3.amazonaws.com" // the example omits the region
+	c.now = func() time.Time { return awsExampleTime }
+	got, err := c.PresignGet(t.Context(), "test.txt", 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256" +
+		"&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request" +
+		"&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400" +
+		"&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404" +
+		"&X-Amz-SignedHeaders=host"
+	if got != want {
+		t.Errorf("PresignGet =\n%s\nwant\n%s", got, want)
+	}
+}

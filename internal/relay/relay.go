@@ -260,6 +260,25 @@ func (r *Relay) OpenFile(ctx context.Context, kind hfapi.RepoKind, repo hfapi.Re
 	return &Content{ReadSeekCloser: rc, Entry: entry, Source: metrics.SourceUpstream}, nil
 }
 
+// DirectDownload returns where a client can fetch an entry's blob without
+// going through Shpiel, or nil when it has to be served from here: the
+// backend does not offer direct downloads, or does not hold the blob yet.
+func (r *Relay) DirectDownload(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, entry *backend.FileEntry) (*backend.DirectDownload, error) {
+	route := r.router.For(repo)
+	if route == nil {
+		return nil, fmt.Errorf("%w: %s", ErrNoRoute, repo)
+	}
+	direct, ok := route.Primary.(backend.DirectDownloader)
+	if !ok {
+		return nil, nil
+	}
+	d, err := direct.DirectDownload(ctx, kind, repo, entry.Digest)
+	if errors.Is(err, backend.ErrBlobNotFound) {
+		return nil, nil
+	}
+	return d, err
+}
+
 // backfillDigest fills a manifest entry whose upstream listing lacked blob
 // details by HEADing the file upstream.
 func (r *Relay) backfillDigest(ctx context.Context, bk backend.Backend, kind hfapi.RepoKind, repo hfapi.RepoID, m *backend.Manifest, entry *backend.FileEntry, callerToken string) error {

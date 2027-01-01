@@ -188,6 +188,8 @@ func (s *Server) dispatchHF(w http.ResponseWriter, r *http.Request) {
 		s.instrument("tree", s.withRoute(route, s.handleTree))(w, r)
 	case route.Kind == hfapi.RouteResolve && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		s.instrument("resolve", s.withRoute(route, s.handleResolve))(w, r)
+	case route.Kind == hfapi.RoutePull && r.Method == http.MethodGet:
+		s.instrument("pull", s.withRoute(route, s.handlePull))(w, r)
 	case route.Kind == hfapi.RoutePreupload && r.Method == http.MethodPost:
 		s.instrument("preupload", s.withRoute(route, s.handlePreupload))(w, r)
 	case route.Kind == hfapi.RouteCommit && r.Method == http.MethodPost:

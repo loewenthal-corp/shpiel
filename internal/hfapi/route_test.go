@@ -43,6 +43,11 @@ func TestParseRoute(t *testing.T) {
 		{"/org/name/info/lfs/objects/batch", Route{}, false}, // no .git suffix
 		{"/org/name.git/info/lfs/objects", Route{}, false},   // truncated
 		{"/api/models/org/name/preupload", Route{}, false},   // missing revision
+		{"/api/models/org/name/pull/main", Route{Kind: RoutePull, RepoKind: RepoKindModel, Repo: RepoID{Owner: "org", Name: "name"}, Revision: "main"}, true},
+		// A repo may be called "pull".
+		{"/api/models/org/pull", Route{Kind: RouteRepoInfo, RepoKind: RepoKindModel, Repo: RepoID{Owner: "org", Name: "pull"}}, true},
+		{"/api/models/org/pull/revision/main", Route{Kind: RouteRepoInfo, RepoKind: RepoKindModel, Repo: RepoID{Owner: "org", Name: "pull"}, Revision: "main"}, true},
+		{"/api/models/org/name/pull", Route{}, false},
 		{"/api/models/org/name/commit/main/extra", Route{}, false},
 		{"/api/models/org/name/tree", Route{}, false}, // tree without revision
 		{"/api/models/gpt2/tree", Route{}, false},

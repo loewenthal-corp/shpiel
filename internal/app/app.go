@@ -93,6 +93,9 @@ func Build(cfg config.Config) (*App, error) {
 				Region:      bc.Region,
 				Prefix:      bc.Prefix,
 				Credentials: creds,
+
+				Compress:        bc.Compression == "zstd",
+				DirectDownloads: bc.DirectDownloads,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("backend %q: %w", name, err)

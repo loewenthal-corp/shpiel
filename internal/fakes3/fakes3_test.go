@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/loewenthal-corp/shpiel/internal/fakes3"
 	"github.com/loewenthal-corp/shpiel/internal/s3client"
@@ -355,5 +356,39 @@ func TestListValidation(t *testing.T) {
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("list query %q status = %d, want 400", q, resp.StatusCode)
 		}
+	}
+}
+
+// TestPresignedGet is the handshake for query-string signatures, session
+// token included.
+func TestPresignedGet(t *testing.T) {
+	t.Parallel()
+	c, fake, _ := newSigned(t)
+	fake.Seed("dir/a b+c", []byte("weights"))
+	get := func(url string) (int, string) {
+		resp, err := http.Get(url) // #nosec G107 -- the test server's own URL
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+	url, err := c.PresignGet(context.Background(), "dir/a b+c", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, body := get(url); status != http.StatusOK || body != "weights" {
+		t.Errorf("presigned GET = %d %q", status, body)
+	}
+	if status, _ := get(strings.Replace(url, "Expires=3600", "Expires=3601", 1)); status != http.StatusForbidden {
+		t.Errorf("tampered URL = %d, want 403", status)
+	}
+	expired, err := c.PresignGet(context.Background(), "dir/a b+c", -time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := get(expired); status != http.StatusForbidden {
+		t.Errorf("expired URL = %d, want 403", status)
 	}
 }
