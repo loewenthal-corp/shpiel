@@ -128,6 +128,13 @@ type BackendConfig struct {
 	Endpoint string `yaml:"endpoint,omitempty"`
 	// Prefix is prepended to every object key, for sharing a bucket.
 	Prefix string `yaml:"prefix,omitempty"`
+	// Compression is "zstd" to store new blobs compressed, or empty.
+	// Blobs already stored keep their form; both forms always read.
+	Compression string `yaml:"compression,omitempty"`
+	// DirectDownloads lets pull scripts fetch blobs straight from the
+	// bucket through presigned URLs. Anyone who can read a model through
+	// Shpiel can then hold links to its files for a few hours.
+	DirectDownloads bool `yaml:"direct_downloads,omitempty"`
 }
 
 // BackendAuth holds env-indirect credentials for a backend.
@@ -281,6 +288,9 @@ func (c *Config) Validate() error {
 		errs = append(errs, errors.New("at least one backend is required (or run with --local)"))
 	}
 	for name, b := range c.Backends {
+		if b.Type != "s3" && (b.Compression != "" || b.DirectDownloads) {
+			errs = append(errs, fmt.Errorf("backend %q: compression and direct_downloads need an s3 backend", name))
+		}
 		switch b.Type {
 		case "fs":
 			if b.Path == "" {
@@ -301,6 +311,9 @@ func (c *Config) Validate() error {
 			}
 			if b.Region == "" && b.Endpoint == "" {
 				errs = append(errs, fmt.Errorf("backend %q: s3 backend requires region (or endpoint for S3-compatible services)", name))
+			}
+			if b.Compression != "" && b.Compression != "zstd" {
+				errs = append(errs, fmt.Errorf("backend %q: unknown compression %q (want zstd)", name, b.Compression))
 			}
 		case "huggingface":
 			errs = append(errs, fmt.Errorf("backend %q: type %q is not implemented yet", name, b.Type))

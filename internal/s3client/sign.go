@@ -58,20 +58,26 @@ func sign(req *http.Request, creds Credentials, region, payloadHash string, t ti
 		payloadHash,
 	}, "\n")
 
-	scope := strings.Join([]string{t.Format(dateFormat), region, signService, "aws4_request"}, "/")
+	req.Header.Set("Authorization", signAlgorithm+
+		" Credential="+creds.AccessKeyID+"/"+credentialScope(t, region)+
+		",SignedHeaders="+signedHeaders+
+		",Signature="+signature(creds, region, canonicalRequest, t))
+}
+
+func credentialScope(t time.Time, region string) string {
+	return strings.Join([]string{t.Format(dateFormat), region, signService, "aws4_request"}, "/")
+}
+
+// signature computes the SigV4 signature of a canonical request.
+func signature(creds Credentials, region, canonicalRequest string, t time.Time) string {
 	sum := sha256.Sum256([]byte(canonicalRequest))
 	stringToSign := strings.Join([]string{
 		signAlgorithm,
 		t.Format(timeFormat),
-		scope,
+		credentialScope(t, region),
 		hex.EncodeToString(sum[:]),
 	}, "\n")
-
-	signature := hex.EncodeToString(hmacSHA256(signingKey(creds.SecretAccessKey, t, region), []byte(stringToSign)))
-	req.Header.Set("Authorization", signAlgorithm+
-		" Credential="+creds.AccessKeyID+"/"+scope+
-		",SignedHeaders="+signedHeaders+
-		",Signature="+signature)
+	return hex.EncodeToString(hmacSHA256(signingKey(creds.SecretAccessKey, t, region), []byte(stringToSign)))
 }
 
 // signingKey derives the SigV4 signing key via the HMAC chain.

@@ -21,6 +21,9 @@ const (
 	// (huggingface_hub >= 1.x requests them by default when hf_xet is
 	// installed).
 	RouteXetToken RouteKind = "xet_token"
+	// RoutePull is Shpiel's own addition to the Hub's grammar: a shell
+	// script that downloads the whole repo.
+	RoutePull RouteKind = "pull"
 )
 
 // Route is a parsed HF API path.
@@ -43,6 +46,7 @@ type Route struct {
 //	/api/{models|datasets}/{id}/tree/{rev}[/{path}] tree listing
 //	/api/{models|datasets}/{id}/preupload/{rev}     upload negotiation
 //	/api/{models|datasets}/{id}/commit/{rev}        NDJSON commit
+//	/api/{models|datasets}/{id}/pull/{rev}          download script (not on the Hub)
 //	/{id}/resolve/{rev}/{path}                      file resolve (models)
 //	/datasets/{id}/resolve/{rev}/{path}             file resolve (datasets)
 //	/{id}.git/info/lfs/objects/batch                git-lfs batch API
@@ -100,8 +104,13 @@ func parseAPIRoute(segs []string) (Route, bool) {
 			}
 			return Route{Kind: RouteRepoInfo, RepoKind: kind, Repo: repo}, true
 		}
+		// "pull" is not a Hub keyword, so unlike the others it must not
+		// shadow a repo that happens to be called that.
+		if segs[idLen] == "pull" && len(segs) != idLen+2 {
+			continue
+		}
 		switch segs[idLen] {
-		case "revision", "preupload", "commit", "xet-read-token", "xet-write-token":
+		case "revision", "preupload", "commit", "pull", "xet-read-token", "xet-write-token":
 			if len(segs) != idLen+2 {
 				return Route{}, false
 			}
@@ -113,6 +122,7 @@ func parseAPIRoute(segs []string) (Route, bool) {
 				"revision":        RouteRepoInfo,
 				"preupload":       RoutePreupload,
 				"commit":          RouteCommit,
+				"pull":            RoutePull,
 				"xet-read-token":  RouteXetToken,
 				"xet-write-token": RouteXetToken,
 			}[segs[idLen]]

@@ -1,10 +1,10 @@
 // Package s3client is a minimal S3 REST client covering exactly what
-// Shpiel's bucket backend needs: object HEAD/GET (with ranges), PUT,
-// DELETE, and ListObjectsV2 — authenticated with AWS Signature Version 4.
+// Shpiel's bucket backend needs: object HEAD/GET (with ranges), PUT (single
+// and multipart), DELETE, ListObjectsV2, and presigned GETs — authenticated with AWS Signature Version 4.
 // It speaks to anything with an S3-compatible API: AWS S3, GCS in interop
 // mode, MinIO, Ceph RGW, Cloudflare R2.
 //
-// Hand-rolled instead of aws-sdk-go-v2: the needed surface is five
+// Hand-rolled instead of aws-sdk-go-v2: the needed surface is a few
 // requests, and serving model weights wants ranged reads and exact control
 // over payload hashing for streaming PUTs — small and stable, like the
 // distribution API is for ociclient.
@@ -53,6 +53,7 @@ type Client struct {
 	creds      CredentialsProvider
 	http       *http.Client
 	now        func() time.Time
+	partSize   int64 // multipart part size; shrunk by tests
 }
 
 // New creates a client for one bucket.
@@ -74,8 +75,9 @@ func New(opts Options) (*Client, error) {
 		// A private transport: sharing http.DefaultTransport means anyone
 		// calling CloseIdleConnections on it (httptest servers do on
 		// Close) can break this client's in-flight requests.
-		http: &http.Client{Transport: cloneDefaultTransport()},
-		now:  time.Now,
+		http:     &http.Client{Transport: cloneDefaultTransport()},
+		now:      time.Now,
+		partSize: defaultPartSize,
 	}
 	if opts.Endpoint == "" {
 		c.scheme = "https"

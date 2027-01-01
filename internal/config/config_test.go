@@ -109,6 +109,15 @@ func TestValidateCatchesMistakes(t *testing.T) {
 		{"xet without data dir", func(c *Config) { c.Xet.Enabled = true; c.Xet.DataDir = "" }, "xet.data_dir"},
 		{"s3 without bucket", func(c *Config) { c.Backends = map[string]BackendConfig{"x": {Type: "s3", Region: "us-east-1"}} }, "requires bucket"},
 		{"s3 without region or endpoint", func(c *Config) { c.Backends = map[string]BackendConfig{"x": {Type: "s3", Bucket: "b"}} }, "requires region"},
+		{"s3 with unknown compression", func(c *Config) {
+			c.Backends = map[string]BackendConfig{"x": {Type: "s3", Bucket: "b", Region: "r", Compression: "lzma"}}
+		}, "unknown compression"},
+		{"compression on fs", func(c *Config) {
+			c.Backends = map[string]BackendConfig{"x": {Type: "fs", Path: "/p", Compression: "zstd"}}
+		}, "need an s3 backend"},
+		{"direct downloads on oci", func(c *Config) {
+			c.Backends = map[string]BackendConfig{"x": {Type: "oci", URL: "https://r", DirectDownloads: true}}
+		}, "need an s3 backend"},
 		{"huggingface unimplemented", func(c *Config) { c.Backends = map[string]BackendConfig{"x": {Type: "huggingface"}} }, "not implemented"},
 		{"xet without any store", func(c *Config) { c.Xet.Enabled = true; c.Xet.DataDir = ""; c.Xet.StoreBackend = "" }, "xet.data_dir or xet.store_backend"},
 		{"xet with both stores", func(c *Config) { c.Xet.Enabled = true; c.Xet.StoreBackend = "local" }, "mutually exclusive"},
@@ -133,7 +142,7 @@ func TestValidS3Backends(t *testing.T) {
 	t.Parallel()
 	for name, b := range map[string]BackendConfig{
 		"aws":    {Type: "s3", Bucket: "models", Region: "eu-west-2"},
-		"compat": {Type: "s3", Bucket: "models", Endpoint: "http://minio:9000", Prefix: "shpiel"},
+		"compat": {Type: "s3", Bucket: "models", Endpoint: "http://minio:9000", Prefix: "shpiel", Compression: "zstd", DirectDownloads: true},
 	} {
 		cfg := Default()
 		cfg.Backends = map[string]BackendConfig{"archive": b}

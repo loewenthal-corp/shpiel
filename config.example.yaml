@@ -55,6 +55,10 @@ backends:
   #     # endpoint: https://minio.internal:9000  # S3-compatible services
   #     #                                        # (path-style addressing)
   #     # prefix: shpiel               # key prefix, for sharing a bucket
+  #     # compression: zstd            # store new large files compressed;
+  #     #                              # every client still sees them as is
+  #     # direct_downloads: true       # pull scripts fetch straight from the
+  #     #                              # bucket (see docs/fast-pull.md)
   #     # auth:
   #     #   access_key_id_env: ARCHIVE_ACCESS_KEY_ID
   #     #   secret_access_key_env: ARCHIVE_SECRET_ACCESS_KEY

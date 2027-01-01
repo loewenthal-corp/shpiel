@@ -16,7 +16,13 @@ func (c *Client) OpenRanged(ctx context.Context, key string) (io.ReadSeekCloser,
 	if err != nil {
 		return nil, err
 	}
-	return &rangedReader{ctx: ctx, client: c, key: key, size: size}, nil
+	return c.OpenSized(ctx, key, size), nil
+}
+
+// OpenSized is OpenRanged for an object whose size the caller already has
+// from Head.
+func (c *Client) OpenSized(ctx context.Context, key string, size int64) io.ReadSeekCloser {
+	return &rangedReader{ctx: ctx, client: c, key: key, size: size}
 }
 
 // rangedReader is the lazy reader behind OpenRanged.

@@ -11,6 +11,11 @@
 //	  manifests/<sha>.json     # manifest JSON, one per commit
 //	  blobs/<etag-hex>         # content-addressed blobs (sha1 40-hex for
 //	                           # regular files, sha256 64-hex for LFS)
+//	  blobs/<etag-hex>.zst     # the same, stored compressed
+//
+// With compression on, new blobs are stored as seekable zstd files still
+// named by the hash of their uncompressed content. Reads accept either
+// form whatever the setting, so it can be switched at any time.
 //
 // Manifests are self-contained, so commits whose blobs have not all
 // arrived yet (pull-through fills blobs lazily) need no staging machinery:
@@ -20,22 +25,37 @@
 package s3backend
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/loewenthal-corp/shpiel/internal/backend"
 	"github.com/loewenthal-corp/shpiel/internal/hfapi"
 	"github.com/loewenthal-corp/shpiel/internal/s3client"
+	"github.com/loewenthal-corp/shpiel/internal/zstdseek"
 )
 
 // markerKey is the repo existence marker object name. The leading dot
 // keeps it out of any real file namespace (refs/, manifests/, blobs/).
 const markerKey = ".repo"
+
+// compressedSuffix marks blobs stored as seekable zstd files.
+const compressedSuffix = ".zst"
+
+// minCompressSize is the smallest blob stored compressed: configs and
+// tokenizers stay as they are, readable straight from the bucket.
+const minCompressSize = 1 << 20
+
+// directDownloadExpiry leaves a slow link time to start every file of a
+// large model; a download that has started is not cut off.
+const directDownloadExpiry = 6 * time.Hour
 
 // Options configure a bucket backend instance.
 type Options struct {
@@ -50,6 +70,11 @@ type Options struct {
 	// Credentials supplies request credentials (static or rotating web
 	// identity); nil means anonymous.
 	Credentials s3client.CredentialsProvider
+	// Compress stores new blobs compressed with zstd.
+	Compress bool
+	// DirectDownloads hands out presigned bucket URLs, so clients can
+	// fetch blobs without going through Shpiel.
+	DirectDownloads bool
 }
 
 // Backend implements backend.Backend on a bucket.
@@ -57,9 +82,15 @@ type Backend struct {
 	name   string
 	client *s3client.Client
 	prefix string
+
+	compress        bool
+	directDownloads bool
 }
 
-var _ backend.Backend = (*Backend)(nil)
+var (
+	_ backend.Backend          = (*Backend)(nil)
+	_ backend.DirectDownloader = (*Backend)(nil)
+)
 
 // New creates a bucket backend.
 func New(name string, opts Options) (*Backend, error) {
@@ -76,7 +107,13 @@ func New(name string, opts Options) (*Backend, error) {
 	if prefix != "" {
 		prefix += "/"
 	}
-	return &Backend{name: name, client: client, prefix: prefix}, nil
+	return &Backend{
+		name:            name,
+		client:          client,
+		prefix:          prefix,
+		compress:        opts.Compress,
+		directDownloads: opts.DirectDownloads,
+	}, nil
 }
 
 // Name implements backend.Backend.
@@ -264,14 +301,39 @@ func (b *Backend) PutManifest(ctx context.Context, m *backend.Manifest, refs map
 	return nil
 }
 
+// findBlob returns the key a blob is stored under and the stored object's
+// size, trying the form this backend writes first.
+func (b *Backend) findBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) (key string, size int64, err error) {
+	raw := b.blobKey(kind, repo, digest)
+	keys := []string{raw, raw + compressedSuffix}
+	if b.compress {
+		slices.Reverse(keys)
+	}
+	for _, key := range keys {
+		size, err := b.client.Head(ctx, key)
+		if err == nil {
+			return key, size, nil
+		}
+		if !errors.Is(err, s3client.ErrNotFound) {
+			return "", 0, fmt.Errorf("s3backend: looking up blob %s: %w", digest, err)
+		}
+	}
+	return "", 0, backend.ErrBlobNotFound
+}
+
 // StatBlob implements backend.Backend.
 func (b *Backend) StatBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) (backend.BlobInfo, error) {
-	size, err := b.client.Head(ctx, b.blobKey(kind, repo, digest))
+	key, size, err := b.findBlob(ctx, kind, repo, digest)
 	if err != nil {
-		if errors.Is(err, s3client.ErrNotFound) {
-			return backend.BlobInfo{}, backend.ErrBlobNotFound
+		return backend.BlobInfo{}, err
+	}
+	if strings.HasSuffix(key, compressedSuffix) {
+		r, err := b.openCompressed(ctx, key, size)
+		if err != nil {
+			return backend.BlobInfo{}, err
 		}
-		return backend.BlobInfo{}, fmt.Errorf("s3backend: stat blob %s: %w", digest, err)
+		size = r.Size()
+		_ = r.Close()
 	}
 	return backend.BlobInfo{Digest: digest, Size: size}, nil
 }
@@ -279,14 +341,38 @@ func (b *Backend) StatBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.
 // OpenBlob implements backend.Backend with a lazy ranged reader, so HTTP
 // Range requests against Shpiel translate to ranged object GETs.
 func (b *Backend) OpenBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) (io.ReadSeekCloser, error) {
-	rc, err := b.client.OpenRanged(ctx, b.blobKey(kind, repo, digest))
+	key, size, err := b.findBlob(ctx, kind, repo, digest)
 	if err != nil {
-		if errors.Is(err, s3client.ErrNotFound) {
-			return nil, backend.ErrBlobNotFound
-		}
-		return nil, fmt.Errorf("s3backend: opening blob %s: %w", digest, err)
+		return nil, err
 	}
-	return rc, nil
+	if strings.HasSuffix(key, compressedSuffix) {
+		return b.openCompressed(ctx, key, size)
+	}
+	return b.client.OpenSized(ctx, key, size), nil
+}
+
+func (b *Backend) openCompressed(ctx context.Context, key string, size int64) (*zstdseek.Reader, error) {
+	r, err := zstdseek.NewReader(b.client.OpenSized(ctx, key, size))
+	if err != nil {
+		return nil, fmt.Errorf("s3backend: opening %s: %w", key, err)
+	}
+	return r, nil
+}
+
+// DirectDownload implements backend.DirectDownloader with a presigned URL.
+func (b *Backend) DirectDownload(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest) (*backend.DirectDownload, error) {
+	if !b.directDownloads {
+		return nil, nil
+	}
+	key, _, err := b.findBlob(ctx, kind, repo, digest)
+	if err != nil {
+		return nil, err
+	}
+	url, err := b.client.PresignGet(ctx, key, directDownloadExpiry)
+	if err != nil {
+		return nil, fmt.Errorf("s3backend: signing download of %s: %w", digest, err)
+	}
+	return &backend.DirectDownload{URL: url, Compressed: strings.HasSuffix(key, compressedSuffix)}, nil
 }
 
 // PutBlob implements backend.Backend. Content is spooled to a temp file
@@ -294,16 +380,26 @@ func (b *Backend) OpenBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.
 // bucket, so a corrupt upload never becomes a visible object; the spool
 // also supplies the length and payload hash S3 PUTs require.
 func (b *Backend) PutBlob(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest backend.Digest, r io.Reader, size int64) error {
-	key := b.blobKey(kind, repo, digest)
-	if _, err := b.client.Head(ctx, key); err == nil {
-		return nil // Content-addressed: already have it.
+	if _, _, err := b.findBlob(ctx, kind, repo, digest); err == nil {
+		return nil // Content-addressed: already have it, in either form.
 	}
-	spooled, err := spoolAndVerify(r, digest, size)
+	key := b.blobKey(kind, repo, digest)
+	spool := spoolAndVerify
+	// Only large weights are worth compressing, and those are all sha256.
+	if b.compress && digest.Algo() == "sha256" {
+		buffered := bufio.NewReaderSize(r, minCompressSize)
+		if _, err := buffered.Peek(minCompressSize); err == nil {
+			key += compressedSuffix
+			spool = spoolCompressed
+		}
+		r = buffered
+	}
+	spooled, err := spool(r, digest, size)
 	if err != nil {
 		return err
 	}
 	defer spooled.cleanup()
-	if err := b.client.Put(ctx, key, spooled.file, spooled.size, spooled.payloadSHA256); err != nil {
+	if err := b.client.PutFile(ctx, key, spooled.file, spooled.size, spooled.payloadSHA256); err != nil {
 		return fmt.Errorf("s3backend: writing blob %s: %w", digest, err)
 	}
 	return nil

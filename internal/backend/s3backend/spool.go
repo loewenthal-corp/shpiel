@@ -11,6 +11,7 @@ import (
 	"strconv"
 
 	"github.com/loewenthal-corp/shpiel/internal/backend"
+	"github.com/loewenthal-corp/shpiel/internal/zstdseek"
 )
 
 // spooledBlob is verified content staged on local disk, ready to PUT: the
@@ -79,6 +80,43 @@ func spoolAndVerify(r io.Reader, digest backend.Digest, size int64) (*spooledBlo
 	}
 	ok = true
 	return spooled, nil
+}
+
+// spoolCompressed is spoolAndVerify for blobs stored compressed: r is
+// checked against digest and size as it streams through the compressor, and
+// the spool holds the compressed file.
+func spoolCompressed(r io.Reader, digest backend.Digest, size int64) (*spooledBlob, error) {
+	content := sha256.New()
+	counted := &countingReader{r: io.TeeReader(r, content)}
+	pr, pw := io.Pipe()
+	go func() { pw.CloseWithError(zstdseek.Compress(pw, counted)) }()
+	// Closing the pipe ends the compressor if spooling fails.
+	defer func() { _ = pr.Close() }()
+
+	spooled, err := spoolAndVerify(pr, "", -1)
+	if err != nil {
+		return nil, fmt.Errorf("s3backend: compressing blob %s: %w", digest, err)
+	}
+	if got := hex.EncodeToString(content.Sum(nil)); got != digest.Hex() {
+		spooled.cleanup()
+		return nil, fmt.Errorf("%w: got sha256:%s, want %s", backend.ErrDigestMismatch, got, digest)
+	}
+	if size >= 0 && counted.n != size {
+		spooled.cleanup()
+		return nil, fmt.Errorf("s3backend: short write for %s: got %d bytes, want %d", digest, counted.n, size)
+	}
+	return spooled, nil
+}
+
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // gitBlobHasher returns a sha1 hash pre-seeded with the git blob header

@@ -127,3 +127,21 @@ type Backend interface {
 	// Ping verifies the backend is reachable and writable enough to serve.
 	Ping(ctx context.Context) error
 }
+
+// DirectDownload tells a client how to fetch a blob from storage without
+// Shpiel in the data path.
+type DirectDownload struct {
+	// URL needs no further credentials and expires: treat it as a secret.
+	URL string
+	// Compressed reports that the URL serves the blob as a zstd file, which
+	// the client must decompress to get the content the digest names.
+	Compressed bool
+}
+
+// DirectDownloader is implemented by backends whose storage clients can
+// read from directly.
+type DirectDownloader interface {
+	// DirectDownload returns nil when direct downloads are turned off, and
+	// ErrBlobNotFound if the blob does not exist.
+	DirectDownload(ctx context.Context, kind hfapi.RepoKind, repo hfapi.RepoID, digest Digest) (*DirectDownload, error)
+}
