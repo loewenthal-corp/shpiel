@@ -53,7 +53,11 @@ func TestConcurrentLinkSnapshotFileKeepsBlobIntact(t *testing.T) {
 			t.Fatalf("iteration %d: link snapshot: %v", i, err)
 		}
 
-		got, err := os.ReadFile(b.blobPath(hfapi.RepoKindModel, repo, digest))
+		blobPath, err := b.blobPath(hfapi.RepoKindModel, repo, digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(blobPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -126,7 +130,10 @@ func TestPutBlobRebuildsTruncatedBlob(t *testing.T) {
 	if err := b.PutBlob(ctx, hfapi.RepoKindModel, repo, digest, bytes.NewReader(content), int64(len(content))); err != nil {
 		t.Fatal(err)
 	}
-	target := b.blobPath(hfapi.RepoKindModel, repo, digest)
+	target, err := b.blobPath(hfapi.RepoKindModel, repo, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Truncate(target, 0); err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +161,10 @@ func TestPutBlobAcceptsEmptyBlob(t *testing.T) {
 		}
 	}
 	// A declared empty object must also replace stale non-empty bytes.
-	target := b.blobPath(hfapi.RepoKindModel, repo, digest)
+	target, err := b.blobPath(hfapi.RepoKindModel, repo, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(target, []byte("stale"), 0o600); err != nil {
 		t.Fatal(err)
 	}
