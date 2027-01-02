@@ -34,10 +34,32 @@ import (
 const clientImage = "shpiel-e2e-hf-client"
 
 var (
+	sharedShpielDir   string
+	buildShpielOnce   sync.Once
+	buildShpielPath   string
+	buildShpielOutput []byte
+	buildShpielErr    error
 	clientImageOnce   sync.Once
 	clientImageOutput []byte
 	clientImageErr    error
 )
+
+func TestMain(m *testing.M) {
+	var err error
+	sharedShpielDir, err = os.MkdirTemp("", "shpiel-e2e-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create shared e2e directory: %v\n", err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	if err := os.RemoveAll(sharedShpielDir); err != nil {
+		fmt.Fprintf(os.Stderr, "remove shared e2e directory: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
 
 func TestRealHFClientAgainstShpiel(t *testing.T) {
 	t.Parallel()
@@ -225,13 +247,16 @@ func repoRoot(t *testing.T) string {
 
 func buildShpiel(t *testing.T, repoRoot string) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "shpiel")
-	cmd := exec.Command("go", "build", "-o", bin, "./cmd/shpiel")
-	cmd.Dir = repoRoot
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("building shpiel: %v\n%s", err, out)
+	buildShpielOnce.Do(func() {
+		buildShpielPath = filepath.Join(sharedShpielDir, "shpiel")
+		cmd := exec.Command("go", "build", "-o", buildShpielPath, "./cmd/shpiel")
+		cmd.Dir = repoRoot
+		buildShpielOutput, buildShpielErr = cmd.CombinedOutput()
+	})
+	if buildShpielErr != nil {
+		t.Fatalf("building shpiel: %v\n%s", buildShpielErr, buildShpielOutput)
 	}
-	return bin
+	return buildShpielPath
 }
 
 func buildClientImage(t *testing.T, repoRoot string) {
