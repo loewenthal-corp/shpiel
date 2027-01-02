@@ -236,6 +236,9 @@ func buildShpiel(t *testing.T, repoRoot string) string {
 
 func buildClientImage(t *testing.T, repoRoot string) {
 	t.Helper()
+	if os.Getenv("SHPIEL_E2E_CLIENT_PREBUILT") == "1" {
+		return
+	}
 	// Parallel tests share one image tag, so only one Docker build may write it.
 	clientImageOnce.Do(func() {
 		cmd := exec.Command("docker", "build",

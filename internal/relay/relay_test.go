@@ -107,6 +107,64 @@ func TestPullThroughManifestAndBlob(t *testing.T) {
 	}
 }
 
+func TestStaleRefPreservesRegularBlobContentKey(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, time.Hour)
+	commit := h.hub.AddModel("org/refreshed", map[string][]byte{"config.json": []byte(`{"model_type":"tiny"}`)})
+	repo, _ := hfapi.ParseRepoID("org/refreshed")
+	ctx := context.Background()
+
+	first, err := h.relay.ResolveManifest(ctx, hfapi.RepoKindModel, repo, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := h.relay.OpenFile(ctx, hfapi.RepoKindModel, repo, first, "config.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content.Close()
+	if got := first.File("config.json").Digest.Algo(); got != "sha256" {
+		t.Fatalf("stored regular-file digest = %s, want sha256", got)
+	}
+
+	// Keep the same commit but force the moving ref through upstream refresh.
+	h.relay.refreshInterval = 1
+	refreshed, err := h.relay.ResolveManifest(ctx, hfapi.RepoKindModel, repo, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.CommitSHA != commit {
+		t.Fatalf("commit = %s, want %s", refreshed.CommitSHA, commit)
+	}
+	if got, want := refreshed.File("config.json").Digest, first.File("config.json").Digest; got != want {
+		t.Fatalf("refresh replaced content key %s with %s", want, got)
+	}
+	before := h.hub.Requests("GET", "/org/refreshed/resolve")
+	content, err = h.relay.OpenFile(ctx, hfapi.RepoKindModel, repo, refreshed, "config.json", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	content.Close()
+	if content.Source != "cache" {
+		t.Fatalf("read after refresh source = %s, want cache", content.Source)
+	}
+	if after := h.hub.Requests("GET", "/org/refreshed/resolve"); after != before {
+		t.Fatalf("read after refresh hit upstream (%d -> %d requests)", before, after)
+	}
+
+	movedCommit := h.hub.AddModel("org/refreshed", map[string][]byte{"config.json": []byte(`{"model_type":"moved"}`)})
+	moved, err := h.relay.ResolveManifest(ctx, hfapi.RepoKindModel, repo, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if moved.CommitSHA != movedCommit {
+		t.Fatalf("moved commit = %s, want %s", moved.CommitSHA, movedCommit)
+	}
+	if got, old := moved.File("config.json").Digest, refreshed.File("config.json").Digest; got == old {
+		t.Fatalf("branch move incorrectly retained old content key %s", old)
+	}
+}
+
 func TestManifestCachedWithinRefreshInterval(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, time.Hour)
